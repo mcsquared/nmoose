@@ -1,0 +1,19 @@
+name: Tooling
+description: "Something around the node is off: the build, CI, the e2e harness, the docs, or a dependency"
+labels: ["tooling"]
+body:
+  - type: textarea
+    id: observed
+    attributes:
+      label: What is off
+      description: What you ran or read, and what you got instead of what you expected.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where it showed
+      description: The command, workflow, file, or the Rust and Docker versions, as far as they matter.
+      placeholder: cargo e2e on macOS 26, Docker 29
+    validations:
+      required: true

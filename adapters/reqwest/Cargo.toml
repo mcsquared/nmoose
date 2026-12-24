@@ -1,0 +1,19 @@
+[package]
+name = "nmoose-reqwest"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+description = "reqwest adapter for an nmoose node's registration with an IS-04 registry."
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+log = "0.4"
+nmoose = { version = "0.0.1", path = "../.." }
+reqwest = { version = "0.13", default-features = false }
+tokio = { version = "1", features = ["time"] }
+
+[dev-dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }
+uuid = { version = "1", features = ["v4"] }

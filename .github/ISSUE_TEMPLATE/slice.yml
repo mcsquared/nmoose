@@ -1,0 +1,36 @@
+name: Slice
+description: A behaviour the node lacks, observable by a registry, a controller, or the vendor
+labels: ["slice"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A slice is a thin feature that reaches from the wire down to the core,
+        see `CONTRIBUTING.md`. It begins with the test that shows the behaviour
+        is missing. The questions below collect what that test needs.
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Behaviour
+      description: What the node should do, as a registry, a controller, or the vendor's code would observe it.
+    validations:
+      required: true
+  - type: input
+    id: specification
+    attributes:
+      label: Specification
+      description: The specification and section that asks for it, if one does.
+      placeholder: https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#heartbeating
+  - type: textarea
+    id: test
+    attributes:
+      label: Test that shows it is missing
+      description: An nmos-testing suite and test, a transcript of what a registry or controller is expected to send and receive, or what the vendor's code does and sees.
+      placeholder: IS-04-01 test_05
+    validations:
+      required: true
+  - type: textarea
+    id: vendor
+    attributes:
+      label: What a vendor can do afterwards
+      description: Optional. How a media system would use it, if the behaviour needs anything from the vendor.

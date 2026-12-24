@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question, idea, or design
+    url: https://github.com/mcsquared/nmoose/discussions
+    about: "Anything that is not yet work: how to use nmoose, how a spec is to be read, or how something should be designed."
+  - name: Security vulnerability
+    url: https://github.com/mcsquared/nmoose/security/advisories/new
+    about: Report privately through GitHub's vulnerability reporting, as SECURITY.md asks. Please do not open an issue.

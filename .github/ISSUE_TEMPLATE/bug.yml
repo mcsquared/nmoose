@@ -1,0 +1,37 @@
+name: Bug
+description: The node does something the specification does not allow
+labels: ["bug"]
+body:
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened
+      description: What was sent and what came back, on the wire.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What the specification says
+      description: The specification and section, and what it asks for instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The nmos-testing image or version, the commands, or the `cargo e2e` run.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: nmoose version or commit
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: What the node logged. This is rendered as plain text.
+      render: text

@@ -1,0 +1,47 @@
+[package]
+name = "nmoose"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+description = "An NMOS (Networked Media Open Specifications) library in Rust"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["nmos", "networking"]
+categories = ["network-programming"]
+exclude = [
+    ".cargo/",
+    ".dockerignore",
+    ".github/",
+    ".gitignore",
+    "deny.toml",
+    "rustfmt.toml",
+    "tests/e2e/",
+]
+
+[dependencies]
+serde_json = "1"
+uuid = "1"
+
+[dev-dependencies]
+axum = "0.8"
+http = "1" # only for the doc test in src/is04/node_api.rs
+nmoose-axum = { path = "adapters/axum" }
+nmoose-reqwest = { path = "adapters/reqwest" }
+reqwest = { version = "0.13", default-features = false }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+uuid = { version = "1", features = ["v4"] }
+
+[workspace]
+members = [
+    "adapters/axum",
+    "adapters/reqwest",
+    "tests/e2e",
+    "tests/e2e/node",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/mcsquared/nmoose"

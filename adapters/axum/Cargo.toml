@@ -1,0 +1,17 @@
+[package]
+name = "nmoose-axum"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+description = "axum adapter for the nmoose IS-04 Node API."
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum = "0.8"
+nmoose = { version = "0.0.1", path = "../.." }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net", "macros", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
+uuid = { version = "1", features = ["v4"] }

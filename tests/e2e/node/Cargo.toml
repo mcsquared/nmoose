@@ -1,0 +1,18 @@
+[package]
+name = "nmoose-e2e-node"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+axum = "0.8"
+env_logger = { version = "0.11", default-features = false }
+log = "0.4"
+nmoose = { path = "../../.." }
+nmoose-axum = { path = "../../../adapters/axum" }
+nmoose-reqwest = { path = "../../../adapters/reqwest" }
+reqwest = { version = "0.13", default-features = false }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+uuid = "1"

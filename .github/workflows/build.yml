@@ -1,0 +1,60 @@
+name: build
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+
+    strategy:
+      matrix:
+        rust: [ "1.89", stable ]
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.x
+    - name: Install Rust ${{ matrix.rust }}
+      run: |
+        rustup toolchain install ${{ matrix.rust }} --profile minimal --component rustfmt,clippy
+        rustup default ${{ matrix.rust }}
+    - name: format
+      if: matrix.rust == 'stable'
+      run: cargo fmt --all --check
+    - name: clippy
+      if: matrix.rust == 'stable'
+      run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    - name: doc
+      if: matrix.rust == 'stable'
+      run: cargo doc --workspace --no-deps --all-features --locked
+      env:
+        RUSTDOCFLAGS: -D warnings
+    - name: build
+      run: cargo build --verbose --workspace --locked
+    - name: test
+      run: cargo test --verbose --workspace --locked
+
+  deny:
+    name: cargo deny
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.x
+    - name: Install Rust stable
+      run: |
+        rustup toolchain install stable --profile minimal
+        rustup default stable
+    - name: Install cargo-deny
+      run: cargo install cargo-deny --locked
+    - name: advisories, licenses, bans, sources
+      run: cargo deny --workspace --all-features check

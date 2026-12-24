@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+While the major version is 0, minor versions may contain breaking changes.
+Entries name the crate they concern, where it is not the `nmoose` core.
+
+## [Unreleased]
+
+## [0.0.1] - 2026-12-24
+
+The walking skeleton: the smallest node that passes IS-04-01 `test_04` of
+AMWA's `nmos-testing`, with the build, the adapters and the end-to-end
+harness around it.
+
+### Added
+
+- IS-04 v1.3 registration of the node at an explicitly given registry, retried
+  every second until the registry answers 201
+- IS-04 v1.3 Node API serving `/x-nmos/node/v1.3/` and `/self`
+- `nmoose-axum`: the Node API as an axum `Router`
+- `nmoose-reqwest`: the registration carried by a `reqwest::Client`
+- `cargo e2e`: acceptance tests against AMWA's `nmos-testing`, passing IS-04-01 `test_04`
+
+[Unreleased]: https://github.com/mcsquared/nmoose/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/mcsquared/nmoose/releases/tag/v0.0.1

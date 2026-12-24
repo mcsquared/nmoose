@@ -1,0 +1,152 @@
+use std::collections::VecDeque;
+use std::time::Instant;
+
+use serde_json::Value;
+use uuid::Uuid;
+
+use nmoose::is04::registration::{self, NextRequest, Registration};
+use nmoose::{Endpoint, Node};
+
+const NODE_ID: &str = "5cc590a5-c2ae-4afa-8e7b-9d5479af7471";
+
+struct FakeRegistry {
+    first_answers: VecDeque<Option<u16>>,
+    transcript: Vec<String>,
+}
+
+impl FakeRegistry {
+    fn up() -> Self {
+        Self::answering_first([])
+    }
+
+    fn down_for_requests(requests: usize) -> Self {
+        Self::answering_first(vec![None; requests])
+    }
+
+    fn not_ready_for_requests(requests: usize) -> Self {
+        Self::answering_first(vec![Some(503); requests])
+    }
+
+    fn answering_first(answers: impl IntoIterator<Item = Option<u16>>) -> Self {
+        Self {
+            first_answers: answers.into_iter().collect(),
+            transcript: Vec::new(),
+        }
+    }
+
+    fn answers(&mut self, second: u64, request: &registration::Request) -> Option<u16> {
+        let status = self.first_answers.pop_front().unwrap_or(Some(201));
+        let answer = status.map_or("no answer".to_string(), |status| status.to_string());
+
+        let body: Value = serde_json::from_str(request.body()).unwrap();
+        self.transcript.push(format!(
+            "{second}s {} {}:{} -> {answer}",
+            method(request),
+            body["type"].as_str().unwrap(),
+            body["data"]["id"].as_str().unwrap(),
+        ));
+
+        status
+    }
+
+    fn transcript(&self) -> Vec<&str> {
+        self.transcript.iter().map(String::as_str).collect()
+    }
+}
+
+fn method(request: &registration::Request) -> &'static str {
+    match request.method() {
+        registration::Method::Post => "POST",
+    }
+}
+
+/// Carries a node's `Registration` to the fake registry, the way any adapter
+/// does, but on a virtual clock: when the registration asks to wait, the adapter
+/// advances `now` by that much instead of sleeping, so the test takes no time.
+///
+/// Its loop is the blueprint for real adapters, which sleep instead.
+struct FakeAdapter<'r> {
+    registry: &'r mut FakeRegistry,
+    start: Instant,
+    now: Instant,
+}
+
+impl<'r> FakeAdapter<'r> {
+    fn new(registry: &'r mut FakeRegistry) -> Self {
+        let start = Instant::now();
+
+        Self {
+            registry,
+            start,
+            now: start,
+        }
+    }
+
+    fn run(mut self, mut registration: Registration) {
+        loop {
+            match registration.next_request(self.now) {
+                NextRequest::Now(request) => match self.registry.answers(self.second(), &request) {
+                    Some(status) => registration.answered(status, self.now),
+                    None => registration.unanswered(self.now),
+                },
+                NextRequest::Later(wait) => self.now += wait,
+                NextRequest::Never => return,
+            }
+        }
+    }
+
+    fn second(&self) -> u64 {
+        (self.now - self.start).as_secs()
+    }
+}
+
+fn a_node_registers_at(registry: &mut FakeRegistry) {
+    let node = Node::new(Uuid::parse_str(NODE_ID).unwrap().into());
+    let registration = Registration::new(&node, Endpoint::http("registry", 8235));
+
+    FakeAdapter::new(registry).run(registration);
+}
+
+#[test]
+fn a_node_is_registered_at_the_registry() {
+    let mut registry = FakeRegistry::up();
+
+    a_node_registers_at(&mut registry);
+
+    assert_eq!(
+        registry.transcript(),
+        [format!("0s POST node:{NODE_ID} -> 201")]
+    );
+}
+
+#[test]
+fn a_node_is_registered_once_the_registry_is_up() {
+    let mut registry = FakeRegistry::down_for_requests(2);
+
+    a_node_registers_at(&mut registry);
+
+    assert_eq!(
+        registry.transcript(),
+        [
+            format!("0s POST node:{NODE_ID} -> no answer"),
+            format!("1s POST node:{NODE_ID} -> no answer"),
+            format!("2s POST node:{NODE_ID} -> 201"),
+        ]
+    );
+}
+
+#[test]
+fn a_node_is_registered_once_the_registry_is_ready() {
+    let mut registry = FakeRegistry::not_ready_for_requests(2);
+
+    a_node_registers_at(&mut registry);
+
+    assert_eq!(
+        registry.transcript(),
+        [
+            format!("0s POST node:{NODE_ID} -> 503"),
+            format!("1s POST node:{NODE_ID} -> 503"),
+            format!("2s POST node:{NODE_ID} -> 201"),
+        ]
+    );
+}

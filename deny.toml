@@ -1,0 +1,39 @@
+# Configuration for `cargo deny check`. See
+# https://embarkstudios.github.io/cargo-deny/checks/cfg.html
+
+[graph]
+all-features = true
+
+[advisories]
+# A known vulnerability, an unmaintained crate, or a yanked version fails the check.
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+# nmoose is MIT OR Apache-2.0. Everything it links must be at least as permissive,
+# so that vendors can embed it without further obligations. Copyleft is not allowed.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Several versions of one crate are not an error yet, but worth knowing about:
+# they bloat the SBOM and the binary.
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace crates may refer to each other by path alone. The core's dev-dependencies
+# on its adapters must stay without a version: they are cyclic, and cargo publishes a
+# crate only once path-only dev-dependencies are dropped from its manifest.
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io: advisories and licenses are matched by crates.io name and version,
+# which a git or alternative-registry dependency escapes.
+unknown-registry = "deny"
+unknown-git = "deny"

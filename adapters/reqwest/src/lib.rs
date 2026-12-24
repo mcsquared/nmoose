@@ -1,0 +1,124 @@
+//! Carries a node's [`Registration`] to a registry with `reqwest`.
+//!
+//! [`ReqwestRegistration::run`] asks the registration what to do next, sends each
+//! [`NextRequest::Now`] over HTTP, sleeps for each [`NextRequest::Later`], and returns on
+//! [`NextRequest::Never`]. It reports what came back, a status or no response, to the
+//! registration as it is. The registration decides what a status means and when to send
+//! again.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! # use std::time::Duration;
+//! # use nmoose::{Endpoint, Node, NodeId, is04::registration::Registration};
+//! # use reqwest::Client;
+//! # use uuid::Uuid;
+//! # #[tokio::main]
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # let node = Node::new(NodeId::from(Uuid::new_v4()));
+//! let registry = Endpoint::http("127.0.0.1", 8010);
+//!
+//! let registration = Registration::new(&node, registry);
+//!
+//! let client = Client::builder().timeout(Duration::from_secs(2)).build()?;
+//! let reqwest_adapter = nmoose_reqwest::ReqwestRegistration::new(client, registration);
+//!
+//! reqwest_adapter.run().await;
+//! # Ok(())
+//! # }
+//! ```
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
+
+use std::error::Error;
+
+use reqwest::Client;
+
+use nmoose::is04::registration::{self, NextRequest, Registration};
+
+/// Wraps a registration and carries its requests to a registry, feeds back responses, and sleeps
+/// until a next request is due.
+#[derive(Debug)]
+pub struct ReqwestRegistration {
+    client: Client,
+    registration: Registration,
+}
+
+impl ReqwestRegistration {
+    /// Creates a [`ReqwestRegistration`] with a user-supplied [`reqwest::Client`]. TLS, proxy and
+    /// timeouts are configured on the [`Client`].
+    pub fn new(client: Client, registration: Registration) -> Self {
+        Self {
+            client,
+            registration,
+        }
+    }
+
+    /// Carries the registration to a registry, asking [`Registration::next_request`] in a loop.
+    /// It returns only when the registration returns [`NextRequest::Never`].
+    ///
+    /// It is usually spawned next to the Node API server.
+    pub async fn run(mut self) {
+        loop {
+            match self.registration.next_request(now()) {
+                NextRequest::Now(request) => match self.send(&request).await {
+                    Ok(status) => {
+                        log::info!("{} {} -> {status}", method(&request), request.url());
+                        self.registration.answered(status, now());
+                    }
+                    Err(error) => {
+                        // The URL is in the line already, so reqwest need not repeat it.
+                        log::warn!(
+                            "{} {} -> no answer: {}",
+                            method(&request),
+                            request.url(),
+                            with_causes(&error.without_url())
+                        );
+                        self.registration.unanswered(now());
+                    }
+                },
+                NextRequest::Later(wait) => tokio::time::sleep(wait).await,
+                NextRequest::Never => return,
+            }
+        }
+    }
+
+    async fn send(&self, request: &registration::Request) -> Result<u16, reqwest::Error> {
+        self.client
+            .request(method(request), request.url())
+            .header(reqwest::header::CONTENT_TYPE, request.content_type())
+            .body(request.body().to_string())
+            .send()
+            .await
+            .map(|answer| answer.status().as_u16())
+    }
+}
+
+fn method(request: &registration::Request) -> reqwest::Method {
+    match request.method() {
+        registration::Method::Post => reqwest::Method::POST,
+    }
+}
+
+/// Tests run on tokio's clock, which they may pause. The core only knows `std::time`,
+/// so its `now` comes from tokio's clock too.
+fn now() -> std::time::Instant {
+    tokio::time::Instant::now().into_std()
+}
+
+fn with_causes(error: &dyn Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+
+    text
+}
+
+#[cfg(test)]
+mod tests;
