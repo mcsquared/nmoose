@@ -23,10 +23,11 @@ const REGISTRY_PORT: &str = "5102";
 /// A named volume keeps them across runs, so that it pulls at most once an hour.
 const SPEC_CACHE_VOLUME: &str = "nmoose-e2e-spec-cache:/home/nmos-testing/cache";
 
-const ACCEPTANCE_TESTS: &[AcceptanceTest] = &[AcceptanceTest {
-    suite: "IS-04-01",
-    test: "test_04",
-}];
+const ACCEPTANCE_TESTS: &[AcceptanceTest] = &[
+    AcceptanceTest::passing("IS-04-01", "test_04"),
+    // Promoted by the slice that adds `href` and `api`, issue #4.
+    AcceptanceTest::pending("IS-04-01", "test_20", "Unable to find expected key: 'href'"),
+];
 
 fn main() -> ExitCode {
     if let Err(failure) = build_node_image() {
@@ -37,7 +38,7 @@ fn main() -> ExitCode {
     let mut failed = false;
     for test in ACCEPTANCE_TESTS {
         match test.run() {
-            Ok(()) => println!("[e2e] passed: {test}"),
+            Ok(verdict) => println!("[e2e] {verdict}: {test}"),
             Err(failure) => {
                 eprintln!("[e2e] FAILED: {test}: {failure}");
                 failed = true;
@@ -55,28 +56,83 @@ fn main() -> ExitCode {
 struct AcceptanceTest {
     suite: &'static str,
     test: &'static str,
+    expectation: Expectation,
+}
+
+/// What an acceptance test expects `nmos-testing` to report.
+enum Expectation {
+    Pass,
+    /// A `Fail` whose detail begins with this text.
+    FailWith(&'static str),
+}
+
+/// How an acceptance test ended, when it ended as expected.
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Passed,
+    Pending,
 }
 
 impl AcceptanceTest {
-    fn run(&self) -> Result<(), String> {
+    /// A test the node has to pass.
+    const fn passing(suite: &'static str, test: &'static str) -> Self {
+        Self {
+            suite,
+            test,
+            expectation: Expectation::Pass,
+        }
+    }
+
+    /// A test that is expected not to pass yet. It has to fail, with a detail
+    /// that begins with `detail`. A slice usually starts with a pending
+    /// acceptance test, and ends when the test passes and is promoted to
+    /// [`passing`](Self::passing).
+    const fn pending(suite: &'static str, test: &'static str, detail: &'static str) -> Self {
+        Self {
+            suite,
+            test,
+            expectation: Expectation::FailWith(detail),
+        }
+    }
+
+    fn run(&self) -> Result<Verdict, String> {
         let node = NodeUnderTest::start(&format!("{}-{}", self.suite, self.test))?;
 
         self.run_against(&node)
             .map_err(|failure| format!("{failure}\n{}", node.logs()))
     }
 
-    fn run_against(&self, node: &NodeUnderTest) -> Result<(), String> {
+    fn run_against(&self, node: &NodeUnderTest) -> Result<Verdict, String> {
         let report = node.run_nmos_testing(self.suite, self.test)?;
 
         self.judge(&report)
     }
 
-    fn judge(&self, report: &Report) -> Result<(), String> {
-        match report.outcome_of(self.test) {
-            Some(outcome) if outcome.passed() => Ok(()),
-            Some(outcome) => Err(outcome.to_string()),
-            None => Err("nmos-testing did not run it".to_string()),
+    fn judge(&self, report: &Report) -> Result<Verdict, String> {
+        let Some(outcome) = report.outcome_of(self.test) else {
+            return Err("nmos-testing did not run it".to_string());
+        };
+
+        match self.expectation {
+            Expectation::Pass if outcome.passed() => Ok(Verdict::Passed),
+            Expectation::Pass => Err(outcome.to_string()),
+            Expectation::FailWith(detail) if outcome.failed_with(detail) => Ok(Verdict::Pending),
+            Expectation::FailWith(_) if outcome.passed() => {
+                Err("passes unexpectedly: promote it from `pending` to `passing`".to_string())
+            }
+            Expectation::FailWith(detail) => Err(format!(
+                "{outcome}\nexpected, as long as it is pending: Fail: {detail}"
+            )),
         }
+    }
+}
+
+impl fmt::Display for Verdict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Passed => "passed",
+            Self::Pending => "pending",
+        })
     }
 }
 
@@ -131,6 +187,10 @@ impl Outcome {
 
     fn passed(&self) -> bool {
         self.state == "Pass"
+    }
+
+    fn failed_with(&self, detail: &str) -> bool {
+        self.state == "Fail" && self.detail.starts_with(detail)
     }
 }
 
@@ -286,10 +346,9 @@ mod tests {
         Report::from_json(&json!({ "suite": "IS-04-01", "results": results }).to_string()).unwrap()
     }
 
-    const TEST_04: AcceptanceTest = AcceptanceTest {
-        suite: "IS-04-01",
-        test: "test_04",
-    };
+    const PASSING: AcceptanceTest = AcceptanceTest::passing("IS-04-01", "test_04");
+    const PENDING: AcceptanceTest =
+        AcceptanceTest::pending("IS-04-01", "test_20", "Unable to find expected key: 'href'");
 
     #[test]
     fn an_acceptance_test_accepts_a_report_in_which_it_passed() {
@@ -298,7 +357,7 @@ mod tests {
             ("test_04", "Pass", ""),
         ]);
 
-        assert_eq!(TEST_04.judge(&report), Ok(()));
+        assert_eq!(PASSING.judge(&report), Ok(Verdict::Passed));
     }
 
     #[test]
@@ -306,7 +365,7 @@ mod tests {
         let report = report(&[("test_04", "Fail", "Node 1 was not found in the registry.")]);
 
         assert_eq!(
-            TEST_04.judge(&report),
+            PASSING.judge(&report),
             Err("Fail: Node 1 was not found in the registry.".to_string())
         );
     }
@@ -316,7 +375,7 @@ mod tests {
         let report = report(&[("set_up_tests", "Not Applicable", "")]);
 
         assert_eq!(
-            TEST_04.judge(&report),
+            PASSING.judge(&report),
             Err("nmos-testing did not run it".to_string())
         );
     }
@@ -326,7 +385,7 @@ mod tests {
         for state in ["Warning", "Could Not Test", "Fail"] {
             let report = report(&[("test_04", state, "")]);
 
-            assert!(TEST_04.judge(&report).is_err(), "{state} is not a pass");
+            assert!(PASSING.judge(&report).is_err(), "{state} is not a pass");
         }
     }
 
@@ -334,13 +393,77 @@ mod tests {
     fn an_acceptance_test_does_not_take_another_tests_pass_for_its_own() {
         let report = report(&[("test_04_01", "Pass", ""), ("test_04", "Fail", "")]);
 
-        assert!(TEST_04.judge(&report).is_err());
+        assert!(PASSING.judge(&report).is_err());
     }
 
     #[test]
     fn a_rejection_without_detail_tells_the_state_alone() {
         let report = report(&[("test_04", "Warning", "")]);
 
-        assert_eq!(TEST_04.judge(&report), Err("Warning".to_string()));
+        assert_eq!(PASSING.judge(&report), Err("Warning".to_string()));
+    }
+
+    #[test]
+    fn a_pending_test_accepts_a_report_in_which_it_failed_as_expected() {
+        let report = report(&[("test_20", "Fail", "Unable to find expected key: 'href'")]);
+
+        assert_eq!(PENDING.judge(&report), Ok(Verdict::Pending));
+    }
+
+    #[test]
+    fn a_pending_test_expects_only_the_beginning_of_the_detail() {
+        let report = report(&[(
+            "test_20",
+            "Fail",
+            "Unable to find expected key: 'href' in the Node API's self resource",
+        )]);
+
+        assert_eq!(PENDING.judge(&report), Ok(Verdict::Pending));
+    }
+
+    #[test]
+    fn a_pending_test_rejects_a_report_in_which_it_passed_and_asks_to_be_promoted() {
+        let report = report(&[("test_20", "Pass", "")]);
+
+        assert_eq!(
+            PENDING.judge(&report),
+            Err("passes unexpectedly: promote it from `pending` to `passing`".to_string())
+        );
+    }
+
+    #[test]
+    fn a_pending_test_rejects_a_report_in_which_it_failed_in_another_way_and_tells_both() {
+        let report = report(&[("test_20", "Fail", "Node 1 was not found in the registry.")]);
+
+        assert_eq!(
+            PENDING.judge(&report),
+            Err("Fail: Node 1 was not found in the registry.\n\
+                 expected, as long as it is pending: Fail: Unable to find expected key: 'href'"
+                .to_string())
+        );
+    }
+
+    #[test]
+    fn a_pending_test_accepts_no_state_but_a_fail() {
+        for state in [
+            "Warning",
+            "Could Not Test",
+            "Test Disabled",
+            "Not Applicable",
+        ] {
+            let report = report(&[("test_20", state, "Unable to find expected key: 'href'")]);
+
+            assert!(PENDING.judge(&report).is_err(), "{state} is not a fail");
+        }
+    }
+
+    #[test]
+    fn a_pending_test_rejects_a_report_in_which_it_did_not_run() {
+        let report = report(&[("set_up_tests", "Not Applicable", "")]);
+
+        assert_eq!(
+            PENDING.judge(&report),
+            Err("nmos-testing did not run it".to_string())
+        );
     }
 }
