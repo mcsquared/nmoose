@@ -150,3 +150,23 @@ fn a_node_is_registered_once_the_registry_is_ready() {
         ]
     );
 }
+
+#[test]
+fn a_node_does_not_register_again_after_a_4xx() {
+    // IS-04 on a 4xx: "The same request MUST NOT be re-attempted without
+    // corrective action being taken first." There is no corrective action yet,
+    // so the registration ends. Every 4xx is treated alike, including the
+    // documented 409: once its behaviour diverges, this test asks again.
+    // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration
+    for status in 400..=499 {
+        let mut registry = FakeRegistry::answering_first([Some(status)]);
+
+        a_node_registers_at(&mut registry);
+
+        assert_eq!(
+            registry.transcript(),
+            [format!("0s POST node:{NODE_ID} -> {status}")],
+            "after a {status}, a node does not register again"
+        );
+    }
+}

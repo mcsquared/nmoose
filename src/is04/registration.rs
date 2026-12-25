@@ -72,6 +72,17 @@ enum Phase {
     Retrying { due: Instant },
     /// The registry answered 201. No further request is due.
     Registered,
+    /// The registry answered a 4xx. Of a 400, IS-04 says:
+    ///
+    /// > "The same request MUST NOT be re-attempted without corrective action
+    /// > being taken first."
+    /// >
+    /// > [Behaviour: Registration, Node Encounters HTTP 400 (Or Other Undocumented 4xx) On Registration](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration)
+    ///
+    /// There is no corrective action yet, so nothing follows. Every 4xx is
+    /// treated alike, the documented 409 included: unregistering at the other
+    /// API version, which it asks for, is not possible yet.
+    Refused,
 }
 
 impl Registration {
@@ -113,7 +124,7 @@ impl Registration {
             Phase::New | Phase::Retrying { .. } => {
                 NextRequest::Now(Request::register("node", &self.registry, &self.node))
             }
-            Phase::Registered => NextRequest::Never,
+            Phase::Registered | Phase::Refused => NextRequest::Never,
         }
     }
 
@@ -121,14 +132,15 @@ impl Registration {
     /// with the HTTP status code `status`, at `now`.
     ///
     /// Adapters pass every status as it is, and the registration evaluates it because
-    /// it knows what it asked. A 201 registers the node, and any other status makes
-    /// it try again after a pause.
+    /// it knows what it asked. A 201 registers the node, a 4xx refuses it, and any
+    /// other status makes it try again after a pause.
     ///
     /// The registration does not check that the answer belongs to the request
     /// it handed out last.
     pub fn answered(&mut self, status: u16, now: Instant) {
         self.phase = match status {
             201 => Phase::Registered,
+            400..=499 => Phase::Refused,
             // This includes a 200, which on a first registration means a stale
             // record that IS-04 asks to DELETE. That is not implemented yet, so
             // the registration tries again.
@@ -156,7 +168,7 @@ pub enum NextRequest {
     Now(Request),
     /// How long to wait before asking [`Registration::next_request`] again.
     Later(Duration),
-    /// Nothing, once the registry accepted the node.
+    /// Nothing: the registry accepted the node, or refused it.
     Never,
 }
 
@@ -335,5 +347,16 @@ mod tests {
         registration.answered(201, at(0));
 
         assert_eq!(registration.next_request(at(0)), NextRequest::Never);
+    }
+
+    #[test]
+    fn a_registration_answered_4xx_has_nothing_more_to_say() {
+        let mut registration = registration();
+
+        registration.answered(400, at(0));
+
+        // IS-04: not without corrective action, and there is none yet.
+        assert_eq!(registration.next_request(at(0)), NextRequest::Never);
+        assert_eq!(registration.next_request(at(60)), NextRequest::Never);
     }
 }

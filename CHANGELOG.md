@@ -9,6 +9,10 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 
 ## [Unreleased]
 
+### Changed
+
+- A registration that the registry answers with a 4xx is not retried
+
 ## [0.0.1] - 2026-12-24
 
 The walking skeleton: the smallest node that passes IS-04-01 `test_04` of
