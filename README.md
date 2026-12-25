@@ -108,7 +108,9 @@ cargo e2e
 ```
 
 It builds the node into a container and has the tool test it. It needs Docker,
-and pulls the `nmos-testing` image on first use.
+and pulls the `nmos-testing` image on first use. A test reported as `pending`
+is expected to fail until its slice is done, see
+[CONTRIBUTING.md](CONTRIBUTING.md#how-a-change-is-made).
 
 `nmos-testing` fetches the specifications when it starts. `cargo e2e` keeps
 them in the Docker volume `nmoose-e2e-spec-cache`, which stays after the run.

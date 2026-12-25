@@ -35,16 +35,25 @@ Work on a slice proceeds outside-in:
    back, or what the vendor's code does and sees, such as a receiver
    configured by hand rather than through NMOS. The Node API's answers
    follow from what the registry received.
-2. Write the test that shows that the behaviour is missing: an nmos-testing
-   test in `cargo e2e` where one fits, otherwise a scenario against the fake
-   registry (`tests/registration.rs`), or a test of what the vendor's code
-   sees.
+2. Show that the behaviour is missing: Add an nmos-testing test in `cargo e2e`
+   where one fits, otherwise write a scenario test against the fake registry
+   (`tests/registration.rs`), or a test of what the vendor's code sees. An
+   nmos-testing test begins as pending, see below.
 3. Add the smallest types and methods that make the test pass, with unit and
    integration tests to pin down their specific behaviour too.
 4. Refactor where duplication emerges or code becomes unwieldy.
 5. Update the docs as needed. If a change touches fundamental design decisions,
    it is written down in an ADR (Architecture Decision Record) in
    [docs/adr](docs/adr/).
+
+`cargo e2e` knows two kinds of acceptance tests, listed in
+`tests/e2e/src/main.rs`. A passing test has to pass. A pending test is
+expected to fail, with the detail it fails with today:
+`AcceptanceTest::pending` names the beginning of it. Failing in any other
+way fails the run, and so does passing. A slice is done when its pending
+test passes, and the same pull request promotes it to
+`AcceptanceTest::passing`. Only the test of the milestone and the tests of
+the next slices are pending: the list is not a backlog.
 
 This is the process Freeman and Pryce describe in *Growing Object-Oriented
 Software, Guided by Tests* (2010): a walking skeleton first, the thinnest
