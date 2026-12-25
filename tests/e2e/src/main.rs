@@ -68,6 +68,10 @@ impl AcceptanceTest {
     fn run_against(&self, node: &NodeUnderTest) -> Result<(), String> {
         let report = node.run_nmos_testing(self.suite, self.test)?;
 
+        self.judge(&report)
+    }
+
+    fn judge(&self, report: &Report) -> Result<(), String> {
         match report.outcome_of(self.test) {
             Some(outcome) if outcome.passed() => Ok(()),
             Some(outcome) => Err(outcome.to_string()),
@@ -282,50 +286,61 @@ mod tests {
         Report::from_json(&json!({ "suite": "IS-04-01", "results": results }).to_string()).unwrap()
     }
 
+    const TEST_04: AcceptanceTest = AcceptanceTest {
+        suite: "IS-04-01",
+        test: "test_04",
+    };
+
     #[test]
-    fn a_test_passed_if_the_report_marks_it_as_passed() {
+    fn an_acceptance_test_accepts_a_report_in_which_it_passed() {
         let report = report(&[
             ("set_up_tests", "Not Applicable", ""),
             ("test_04", "Pass", ""),
         ]);
 
-        assert!(report.outcome_of("test_04").unwrap().passed());
+        assert_eq!(TEST_04.judge(&report), Ok(()));
     }
 
     #[test]
-    fn only_a_pass_counts_as_passed() {
-        assert!(Outcome::new("Pass", "").passed());
-        assert!(!Outcome::new("Warning", "").passed());
-        assert!(!Outcome::new("Could Not Test", "").passed());
-        assert!(!Outcome::new("Fail", "Node 1 was not found in the registry.").passed());
-    }
-
-    #[test]
-    fn another_test_passing_does_not_make_it_pass() {
-        let report = report(&[("test_04_01", "Pass", ""), ("test_04", "Fail", "")]);
-
-        assert!(!report.outcome_of("test_04").unwrap().passed());
-    }
-
-    #[test]
-    fn a_failed_test_tells_why_it_failed() {
-        let outcome = Outcome::new("Fail", "Node 1 was not found in the registry.");
+    fn an_acceptance_test_rejects_a_report_in_which_it_failed_and_tells_why() {
+        let report = report(&[("test_04", "Fail", "Node 1 was not found in the registry.")]);
 
         assert_eq!(
-            outcome.to_string(),
-            "Fail: Node 1 was not found in the registry."
+            TEST_04.judge(&report),
+            Err("Fail: Node 1 was not found in the registry.".to_string())
         );
     }
 
     #[test]
-    fn an_outcome_without_detail_is_its_state_alone() {
-        assert_eq!(Outcome::new("Pass", "").to_string(), "Pass");
+    fn an_acceptance_test_rejects_a_report_in_which_it_did_not_run() {
+        let report = report(&[("set_up_tests", "Not Applicable", "")]);
+
+        assert_eq!(
+            TEST_04.judge(&report),
+            Err("nmos-testing did not run it".to_string())
+        );
     }
 
     #[test]
-    fn a_test_that_did_not_run_has_no_outcome() {
-        let report = report(&[("set_up_tests", "Not Applicable", "")]);
+    fn an_acceptance_test_accepts_nothing_but_a_pass() {
+        for state in ["Warning", "Could Not Test", "Fail"] {
+            let report = report(&[("test_04", state, "")]);
 
-        assert!(report.outcome_of("test_04").is_none());
+            assert!(TEST_04.judge(&report).is_err(), "{state} is not a pass");
+        }
+    }
+
+    #[test]
+    fn an_acceptance_test_does_not_take_another_tests_pass_for_its_own() {
+        let report = report(&[("test_04_01", "Pass", ""), ("test_04", "Fail", "")]);
+
+        assert!(TEST_04.judge(&report).is_err());
+    }
+
+    #[test]
+    fn a_rejection_without_detail_tells_the_state_alone() {
+        let report = report(&[("test_04", "Warning", "")]);
+
+        assert_eq!(TEST_04.judge(&report), Err("Warning".to_string()));
     }
 }
