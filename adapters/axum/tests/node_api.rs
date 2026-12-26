@@ -4,14 +4,17 @@ use axum::{
     http::{Request, StatusCode},
     response::Response,
 };
-use nmoose::Node;
 use nmoose::is04::node_api::{self, NodeApi};
+use nmoose::{Endpoint, Node};
 use nmoose_axum::router;
 use tower::ServiceExt;
 use uuid::Uuid;
 
 fn api() -> NodeApi {
-    NodeApi::new(Node::new(Uuid::new_v4().into()))
+    NodeApi::new(Node::new(
+        Uuid::new_v4().into(),
+        Endpoint::http("node", 8080),
+    ))
 }
 
 /// A vendor's router. It answers every path that no other route claims.

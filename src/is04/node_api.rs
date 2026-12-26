@@ -33,11 +33,12 @@
 //!
 //! ```
 //! # use uuid::Uuid;
-//! # use nmoose::{Node, NodeId};
+//! # use nmoose::{Endpoint, Node, NodeId};
 //! use nmoose::is04::node_api::{NodeApi, Request};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # let node_api = NodeApi::new(Node::new(NodeId::from(Uuid::new_v4())));
+//! # let node = Node::new(NodeId::from(Uuid::new_v4()), Endpoint::http("node", 8080));
+//! # let node_api = NodeApi::new(node);
 //! let request = http::Request::get("/x-nmos/node/v1.3/self").body(())?;
 //!
 //! let answer = node_api.answer(&Request::new(request.uri().path()));
@@ -221,11 +222,6 @@ mod tests {
         let answer = NodeApi::new(node()).answer(&Request::new("/x-nmos/node/v1.3/self"));
 
         assert_eq!(answer.status(), Status::Ok);
-        assert_eq!(
-            body(&answer),
-            json!({
-                "id": NODE_ID,
-            })
-        );
+        assert_eq!(body(&answer)["id"], NODE_ID);
     }
 }

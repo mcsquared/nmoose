@@ -3,6 +3,8 @@ use std::fmt;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::endpoint::Endpoint;
+
 /// The UUID for a Node.
 ///
 /// It currently accepts any UUID, where IS-04 accepts fewer. The `id` of every
@@ -33,16 +35,22 @@ impl fmt::Display for NodeId {
 ///
 /// A vendor creates one for its media system and hands it to a
 /// [`Registration`](crate::is04::registration::Registration) and a
-/// [`NodeApi`](crate::is04::node_api::NodeApi). Today, a node has an id only.
+/// [`NodeApi`](crate::is04::node_api::NodeApi). Today, a node has an id and
+/// the endpoint of its Node API.
 #[derive(Debug)]
 pub struct Node {
     id: NodeId,
+    endpoint: Endpoint,
 }
 
 impl Node {
-    /// Creates an NMOS node with the given `id`.
-    pub fn new(id: NodeId) -> Self {
-        Self { id }
+    /// Creates an NMOS node with the given `id`, whose Node API is reached at
+    /// `endpoint`.
+    ///
+    /// The node tells registries and controllers the endpoint as it is given. It
+    /// does not listen there: serving the Node API is done by an adapter.
+    pub fn new(id: NodeId, endpoint: Endpoint) -> Self {
+        Self { id, endpoint }
     }
 
     /// Renders the node's JSON resource to be consumed by the
@@ -51,6 +59,9 @@ impl Node {
     pub(crate) fn json(&self) -> Value {
         json!({
             "id": self.id.to_string(),
+            // "HTTP access href for the Node's API (deprecated)"
+            // See https://specs.amwa.tv/is-04/v1.3.3/schemas/node/
+            "href": self.endpoint.url_for("/"),
         })
     }
 }
@@ -71,6 +82,17 @@ mod tests {
             "dd2bf566-4d30-4886-854e-ec99a206e1e7"
         );
     }
+
+    #[test]
+    fn a_node_renders_its_json_resource() {
+        assert_eq!(
+            fixtures::node().json(),
+            json!({
+                "id": fixtures::NODE_ID,
+                "href": "http://node.example:8010/",
+            })
+        );
+    }
 }
 
 #[cfg(test)]
@@ -80,6 +102,9 @@ pub(crate) mod fixtures {
     pub(crate) const NODE_ID: &str = "5cc590a5-c2ae-4afa-8e7b-9d5479af7471";
 
     pub(crate) fn node() -> Node {
-        Node::new(Uuid::parse_str(NODE_ID).unwrap().into())
+        Node::new(
+            Uuid::parse_str(NODE_ID).unwrap().into(),
+            Endpoint::http("node.example", 8010),
+        )
     }
 }

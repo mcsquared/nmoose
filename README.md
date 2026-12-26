@@ -33,16 +33,18 @@ use nmoose_reqwest::ReqwestRegistration;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let host = env::var("NMOOSE_HOST")?;
     let port: u16 = env::var("NMOOSE_PORT")?.parse()?;
     let registry = env::var("NMOOSE_REGISTRY")?;
-    let (host, registry_port) = registry
+    let (registry_host, registry_port) = registry
         .rsplit_once(':')
         .ok_or("NMOOSE_REGISTRY is not in the form host:port")?;
-    let registry = Endpoint::http(host, registry_port.parse()?);
+    let registry = Endpoint::http(registry_host, registry_port.parse()?);
 
     // A node. A real one would keep its id across restarts;
-    // new_v4() is for this example only.
-    let node = Node::new(NodeId::from(Uuid::new_v4()));
+    // new_v4() is for this example only. The endpoint is where
+    // registries and controllers reach the node's API.
+    let node = Node::new(NodeId::from(Uuid::new_v4()), Endpoint::http(&host, port));
 
     // A node's registration
     let registration = Registration::new(&node, registry);
@@ -156,8 +158,8 @@ the infrastructure and the core. Vendors can use the ones for `reqwest` and
 
 JSON is the wire, not the model. A vendor tells the `Node` what its media
 system has, in types that hold NMOS's rules and relations; on this skeleton,
-that is an id. The JSON on the wire is projected from those types at the
-edge.
+that is an id and the endpoint of its Node API. The JSON on the wire is
+projected from those types at the edge.
 
 Fundamental decisions like these are written down as Architecture Decision
 Records in [docs/adr](docs/adr/): what was seen, what was decided, and what it

@@ -87,7 +87,7 @@ async fn answers(
 const LOCALHOST: &str = "127.0.0.1";
 
 fn any_node() -> Node {
-    Node::new(Uuid::new_v4().into())
+    Node::new(Uuid::new_v4().into(), Endpoint::http("node", 8080))
 }
 
 fn first_request_of(registration: &Registration) -> registration::Request {

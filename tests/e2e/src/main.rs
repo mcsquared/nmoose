@@ -26,7 +26,7 @@ const SPEC_CACHE_VOLUME: &str = "nmoose-e2e-spec-cache:/home/nmos-testing/cache"
 const ACCEPTANCE_TESTS: &[AcceptanceTest] = &[
     AcceptanceTest::passing("IS-04-01", "test_04"),
     // Promoted by the slice that adds `href` and `api`, issue #4.
-    AcceptanceTest::pending("IS-04-01", "test_20", "Unable to find expected key: 'href'"),
+    AcceptanceTest::pending("IS-04-01", "test_20", "Unable to find expected key: 'api'"),
 ];
 
 fn main() -> ExitCode {
@@ -236,6 +236,8 @@ impl NodeUnderTest {
             &node.name,
             "--network",
             &node.name,
+            "--env",
+            &format!("NMOOSE_HOST={}", node.name),
             "--env",
             &format!("NMOOSE_PORT={NODE_PORT}"),
             "--env",

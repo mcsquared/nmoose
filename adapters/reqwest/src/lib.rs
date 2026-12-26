@@ -15,7 +15,7 @@
 //! # use uuid::Uuid;
 //! # #[tokio::main]
 //! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # let node = Node::new(NodeId::from(Uuid::new_v4()));
+//! # let node = Node::new(NodeId::from(Uuid::new_v4()), Endpoint::http("node", 8080));
 //! let registry = Endpoint::http("127.0.0.1", 8010);
 //!
 //! let registration = Registration::new(&node, registry);

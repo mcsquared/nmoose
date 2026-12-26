@@ -9,8 +9,13 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 
 ## [Unreleased]
 
+### Added
+
+- The node resource carries `href`, the URL of the node's API
+
 ### Changed
 
+- `Node::new` takes the `Endpoint` at which the node's API is reached
 - A registration that the registry answers with a 4xx is not retried
 
 ## [0.0.1] - 2026-12-24

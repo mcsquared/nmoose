@@ -101,7 +101,10 @@ impl<'r> FakeAdapter<'r> {
 }
 
 fn a_node_registers_at(registry: &mut FakeRegistry) {
-    let node = Node::new(Uuid::parse_str(NODE_ID).unwrap().into());
+    let node = Node::new(
+        Uuid::parse_str(NODE_ID).unwrap().into(),
+        Endpoint::http("node", 8080),
+    );
     let registration = Registration::new(&node, Endpoint::http("registry", 8235));
 
     FakeAdapter::new(registry).run(registration);

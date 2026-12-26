@@ -13,7 +13,7 @@
 //! # use nmoose::{Endpoint, Node, NodeId};
 //! use nmoose::is04::registration::{NextRequest, Registration};
 //!
-//! let node = Node::new(NodeId::from(Uuid::new_v4()));
+//! let node = Node::new(NodeId::from(Uuid::new_v4()), Endpoint::http("node", 8080));
 //! let registry = Endpoint::http("registry", 8010);
 //! let mut registration = Registration::new(&node, registry);
 //! let mut now = Instant::now();
@@ -271,10 +271,10 @@ mod tests {
             request.url(),
             "http://registry:8235/x-nmos/registration/v1.3/resource"
         );
-        assert_eq!(
-            serde_json::from_str::<Value>(request.body()).unwrap(),
-            json!({ "type": "node", "data": { "id": NODE_ID } })
-        );
+
+        let body: Value = serde_json::from_str(request.body()).unwrap();
+        assert_eq!(body["type"], "node");
+        assert_eq!(body["data"]["id"], NODE_ID);
     }
 
     #[test]
