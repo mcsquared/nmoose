@@ -52,8 +52,8 @@ expected to fail, with the detail it fails with today:
 `AcceptanceTest::pending` names the beginning of it. Failing in any other
 way fails the run, and so does passing. A slice is done when its pending
 test passes, and the same pull request promotes it to
-`AcceptanceTest::passing`. Only the test of the milestone and the tests of
-the next slices are pending: the list is not a backlog.
+`AcceptanceTest::passing`. Only the tests of the next slices are pending:
+the list is not a backlog.
 
 This is the process Freeman and Pryce describe in *Growing Object-Oriented
 Software, Guided by Tests* (2010): a walking skeleton first, the thinnest
