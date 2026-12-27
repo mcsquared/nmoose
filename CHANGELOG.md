@@ -12,6 +12,7 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 ### Added
 
 - The node resource carries `href`, the URL of the node's API
+- The node resource carries `api`, the version and the endpoint of the node's API
 
 ### Changed
 

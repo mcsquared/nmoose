@@ -62,6 +62,10 @@ impl Node {
             // "HTTP access href for the Node's API (deprecated)"
             // See https://specs.amwa.tv/is-04/v1.3.3/schemas/node/
             "href": self.endpoint.url_for("/"),
+            "api": {
+                "versions": ["v1.3"],
+                "endpoints": [self.endpoint.json()],
+            },
         })
     }
 }
@@ -90,6 +94,12 @@ mod tests {
             json!({
                 "id": fixtures::NODE_ID,
                 "href": "http://node.example:8010/",
+                "api": {
+                    "versions": ["v1.3"],
+                    "endpoints": [
+                        { "host": "node.example", "port": 8010, "protocol": "http" },
+                    ],
+                },
             })
         );
     }

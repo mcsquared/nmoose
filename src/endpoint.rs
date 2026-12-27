@@ -2,6 +2,8 @@ use std::error::Error;
 use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use serde_json::{Value, json};
+
 /// A network endpoint specified by a protocol, a [`Host`] and a [`Port`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
@@ -26,6 +28,18 @@ impl Endpoint {
             self.port.0
         )
     }
+
+    /// Renders the endpoint as an entry of `api.endpoints` in a node's JSON
+    /// resource.
+    pub(crate) fn json(&self) -> Value {
+        json!({
+            // "IP address or hostname which the Node API is running on"
+            // See https://specs.amwa.tv/is-04/v1.3.3/schemas/node/
+            "host": self.host.plain(),
+            "port": self.port.0,
+            "protocol": Self::PROTOCOL,
+        })
+    }
 }
 
 /// The host of an [`Endpoint`]: a host name, an IPv4 address or an IPv6
@@ -37,7 +51,8 @@ pub struct Host(Kind);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Kind {
-    /// An IPv6 address, which is written in brackets in a URL.
+    /// An IPv6 address, which is written in brackets in a URL and without
+    /// them everywhere else.
     Ipv6(Ipv6Addr),
     Ipv4(Ipv4Addr),
     /// A host name, in lowercase however it was given:
@@ -194,6 +209,15 @@ impl Host {
             Kind::Name(name) => name.clone(),
         }
     }
+
+    /// Writes the host plainly, as it stands outside of a URL.
+    fn plain(&self) -> String {
+        match &self.0 {
+            Kind::Ipv6(address) => address.to_string(),
+            Kind::Ipv4(address) => address.to_string(),
+            Kind::Name(name) => name.clone(),
+        }
+    }
 }
 
 /// Tells that a text is not a [`Host`].
@@ -277,6 +301,8 @@ impl Error for InvalidPort {}
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::fixtures::endpoint;
     use super::*;
 
@@ -288,6 +314,23 @@ mod tests {
             endpoint.url_for("/x-nmos/registration/v1.3/resource"),
             "http://registry.example:1234/x-nmos/registration/v1.3/resource"
         );
+    }
+
+    #[test]
+    fn an_endpoint_renders_its_host_port_and_protocol() {
+        let endpoint = endpoint("node.example", 8010);
+
+        assert_eq!(
+            endpoint.json(),
+            json!({ "host": "node.example", "port": 8010, "protocol": "http" })
+        );
+    }
+
+    #[test]
+    fn an_ipv6_endpoint_renders_its_host_without_brackets() {
+        let endpoint = endpoint("2001:db8::1", 8010);
+
+        assert_eq!(endpoint.json()["host"], "2001:db8::1");
     }
 
     #[test]
