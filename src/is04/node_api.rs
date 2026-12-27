@@ -10,6 +10,7 @@
 //! What is served today:
 //! - `/x-nmos/node/v1.3/`
 //! - `/x-nmos/node/v1.3/self`
+//! - `/x-nmos/node/v1.3/devices` and `/x-nmos/node/v1.3/senders`, both always empty
 //!
 //! Everything else yields [`Status::NotFound`].
 //!
@@ -87,10 +88,16 @@ impl NodeApi {
     /// It does not block, does no I/O, and can be called from multiple threads without a lock.
     pub fn answer(&self, request: &Request) -> Answer {
         match request.path() {
-            // The nodeapi-base schema lists six children here. Only `self/` is served yet.
+            // The nodeapi-base schema lists six children here. Only these three are served yet.
             // See https://specs.amwa.tv/is-04/v1.3.3/schemas/nodeapi-base/
-            "/x-nmos/node/v1.3/" => Answer::json(Status::Ok, &json!(["self/"])),
+            "/x-nmos/node/v1.3/" => {
+                Answer::json(Status::Ok, &json!(["self/", "devices/", "senders/"]))
+            }
             "/x-nmos/node/v1.3/self" => Answer::json(Status::Ok, &self.node.json()),
+            // A vendor cannot describe devices or senders yet, so a node has none.
+            "/x-nmos/node/v1.3/devices" | "/x-nmos/node/v1.3/senders" => {
+                Answer::json(Status::Ok, &json!([]))
+            }
             _ => Answer::empty(Status::NotFound),
         }
     }
@@ -211,11 +218,11 @@ mod tests {
     }
 
     #[test]
-    fn the_node_apis_root_lists_self() {
+    fn the_node_apis_root_lists_what_is_served() {
         let answer = NodeApi::new(node()).answer(&Request::new("/x-nmos/node/v1.3/"));
 
         assert_eq!(answer.status(), Status::Ok);
-        assert_eq!(body(&answer), json!(["self/"]));
+        assert_eq!(body(&answer), json!(["self/", "devices/", "senders/"]));
     }
 
     #[test]
@@ -224,5 +231,21 @@ mod tests {
 
         assert_eq!(answer.status(), Status::Ok);
         assert_eq!(body(&answer)["id"], NODE_ID);
+    }
+
+    #[test]
+    fn the_node_api_lists_no_devices() {
+        let answer = NodeApi::new(node()).answer(&Request::new("/x-nmos/node/v1.3/devices"));
+
+        assert_eq!(answer.status(), Status::Ok);
+        assert_eq!(body(&answer), json!([]));
+    }
+
+    #[test]
+    fn the_node_api_lists_no_senders() {
+        let answer = NodeApi::new(node()).answer(&Request::new("/x-nmos/node/v1.3/senders"));
+
+        assert_eq!(answer.status(), Status::Ok);
+        assert_eq!(body(&answer), json!([]));
     }
 }

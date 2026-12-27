@@ -13,9 +13,9 @@ registration requests, and Node API responses. Today, the spec is
 Registration, over HTTP.
 
 nmoose is a walking skeleton: the node registers itself with a registry and
-serves `/self`, nothing else yet. It is not ready for production. See
-[Status](#status) for what is there, and [Roadmap](#roadmap) for what comes
-next.
+serves `/self` and two empty lists, `/devices` and `/senders`, nothing else
+yet. It is not ready for production. See [Status](#status) for what is there,
+and [Roadmap](#roadmap) for what comes next.
 
 ```rust no_run
 use std::env;
@@ -127,11 +127,11 @@ them in the Docker volume `nmoose-e2e-spec-cache`, which stays after the run.
 
 nmoose is a walking skeleton in the sense of Freeman and Pryce's *Growing
 Object-Oriented Software, Guided by Tests*: the smallest node that passes
-`test_04` of AMWA's `nmos-testing`. The node registers itself with a
-registry, keeps asking until the registry accepts or refuses it, and serves
-`/self`, which `nmos-testing` compares with what the node registered. The
-feature is small, but the end-to-end harness around it will test every slice
-that follows.
+`test_04` and `test_20` of AMWA's `nmos-testing`. The node registers itself
+with a registry, keeps asking until the registry accepts or refuses it, and
+serves `/self`, which `nmos-testing` compares with what the node registered.
+The feature set is small, but the end-to-end harness around it will test every
+slice that follows.
 
 > nmoose is **work in progress**, not ready for production. Without heartbeats,
 > which are on the [Roadmap](#roadmap), the node would not survive garbage

@@ -25,12 +25,7 @@ const SPEC_CACHE_VOLUME: &str = "nmoose-e2e-spec-cache:/home/nmos-testing/cache"
 
 const ACCEPTANCE_TESTS: &[AcceptanceTest] = &[
     AcceptanceTest::passing("IS-04-01", "test_04"),
-    // Promoted by the slice that adds `href` and `api`, issue #4.
-    AcceptanceTest::pending(
-        "IS-04-01",
-        "test_20",
-        "Unexpected response from the Node API: <Response [404]>",
-    ),
+    AcceptanceTest::passing("IS-04-01", "test_20"),
 ];
 
 fn main() -> ExitCode {
@@ -91,6 +86,7 @@ impl AcceptanceTest {
     /// that begins with `detail`. A slice usually starts with a pending
     /// acceptance test, and ends when the test passes and is promoted to
     /// [`passing`](Self::passing).
+    #[allow(dead_code, reason = "between two slices no acceptance test is pending")]
     const fn pending(suite: &'static str, test: &'static str, detail: &'static str) -> Self {
         Self {
             suite,
