@@ -57,16 +57,24 @@ impl Node {
     /// [`Registration`](crate::is04::registration::Registration) and
     /// [`NodeApi`](crate::is04::node_api::NodeApi).
     pub(crate) fn json(&self) -> Value {
+        // The node schema requires every field below. A vendor cannot
+        // describe the empty ones yet.
+        // See https://specs.amwa.tv/is-04/v1.3.3/schemas/node/
         json!({
             "id": self.id.to_string(),
+            "label": "",
+            "description": "",
+            "tags": {},
             // "HTTP access href for the Node's API (deprecated)"
-            // See https://specs.amwa.tv/is-04/v1.3.3/schemas/node/
             "href": self.endpoint.url_for("/"),
             "api": {
                 "versions": ["v1.3"],
                 "endpoints": [self.endpoint.json()],
             },
+            "caps": {},
             "services": [],
+            "clocks": [],
+            "interfaces": [],
         })
     }
 }
@@ -94,6 +102,9 @@ mod tests {
             fixtures::node().json(),
             json!({
                 "id": fixtures::NODE_ID,
+                "label": "",
+                "description": "",
+                "tags": {},
                 "href": "http://node.example:8010/",
                 "api": {
                     "versions": ["v1.3"],
@@ -101,7 +112,10 @@ mod tests {
                         { "host": "node.example", "port": 8010, "protocol": "http" },
                     ],
                 },
+                "caps": {},
                 "services": [],
+                "clocks": [],
+                "interfaces": [],
             })
         );
     }

@@ -19,6 +19,9 @@ Entries name the crate they concern, where it is not the `nmoose` core.
   devices or senders yet
 - The Node API answers with `Access-Control-Allow-Origin: *`, so that a
   controller in a browser, served from elsewhere, may read it
+- The node resource carries `label`, `description`, `tags`, `caps`, `clocks`
+  and `interfaces`, which the node schema requires. They are always empty, a
+  vendor cannot describe them yet
 
 ### Changed
 
