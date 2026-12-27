@@ -1,12 +1,11 @@
 use std::error::Error;
 use std::fmt;
+use std::net::Ipv6Addr;
 
-/// A network endpoint specified by a protocol, a host as DNS name, IPv4, or IPv6 and a [`Port`].
-///
-/// IPv6 hosts are passed in brackets, e.g. `[::1]`.
+/// A network endpoint specified by a protocol, a [`Host`] and a [`Port`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
-    host: String,
+    host: Host,
     port: Port,
 }
 
@@ -14,18 +13,144 @@ impl Endpoint {
     const PROTOCOL: &'static str = "http";
 
     /// Creates an HTTP endpoint specified by `host` and `port`.
-    pub fn http(host: &str, port: Port) -> Self {
-        Self {
-            host: host.to_string(),
-            port,
-        }
+    pub fn http(host: Host, port: Port) -> Self {
+        Self { host, port }
     }
 
     /// Creates a URL for a given `path` on this endpoint.
     pub(crate) fn url_for(&self, path: &str) -> String {
-        format!("{}://{}:{}{path}", Self::PROTOCOL, self.host, self.port.0)
+        format!(
+            "{}://{}:{}{path}",
+            Self::PROTOCOL,
+            self.host.in_url(),
+            self.port.0
+        )
     }
 }
+
+/// The host of an [`Endpoint`]: a host name, an IPv4 address or an IPv6
+/// address, according to the IS-04 node schema.
+///
+/// See <https://specs.amwa.tv/is-04/v1.3.3/schemas/node/>
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Host(Kind);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Kind {
+    /// An IPv6 address, which is written in brackets in a URL.
+    Ipv6(Ipv6Addr),
+    /// A host name. An IPv4 address is one by its syntax, and is kept as one.
+    Name(String),
+}
+
+impl Host {
+    /// The longest host name as text.
+    ///
+    /// > "the total number of octets that represent a domain name (i.e., the
+    /// > sum of all label octets and label lengths) is limited to 255."
+    /// >
+    /// > [RFC 1034, section 3.1](https://www.rfc-editor.org/rfc/rfc1034#section-3.1)
+    ///
+    /// The octets are those of a DNS message, where each label has a length
+    /// octet before it and the name ends with the length octet of the root.
+    /// As text, the labels have only dots between them: `node.example` is 12
+    /// characters and 14 octets. A name is always two characters shorter
+    /// than it is in octets, so 255 octets are 253 characters.
+    const LONGEST_NAME: usize = 253;
+
+    /// Reads a host from text. An IPv6 address is read as [`std::net`] reads
+    /// it, so it is given without brackets, e.g. `::1`.
+    ///
+    /// A host name is read according to RFC 1123: labels of letters, digits
+    /// and hyphens, separated by dots. A label neither starts nor ends with
+    /// a hyphen. The lengths are those of RFC 1034: a label has at most 63
+    /// characters, the name at most 253.
+    ///
+    /// The node schema of IS-04 lets more pass as a host name. This does not:
+    /// the host stands in the node's `href` too, and not every text the
+    /// schema lets pass makes a URL there.
+    ///
+    /// For now, a registry's host follows the same rules, though only the
+    /// node reads it. A registry's host name may need to be more permissive,
+    /// e.g. to take an underscore, as container names have them, or the dot
+    /// at the end of the name in a DNS SRV record, which service discovery
+    /// reads.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a `host` that is not a host name, an IPv4 address or an IPv6
+    /// address.
+    pub fn new(host: &str) -> Result<Self, InvalidHost> {
+        if let Ok(address) = host.parse() {
+            return Ok(Self(Kind::Ipv6(address)));
+        }
+        if Self::is_name(host) {
+            return Ok(Self(Kind::Name(host.to_string())));
+        }
+
+        Err(InvalidHost {
+            given: host.to_string(),
+        })
+    }
+
+    fn is_name(host: &str) -> bool {
+        host.len() <= Self::LONGEST_NAME && host.split('.').all(Self::is_label)
+    }
+
+    /// The node schema gives `host` the format `hostname`, which JSON Schema
+    /// draft 4 defines by RFC 1034, section 3.1. That section limits the
+    /// lengths only. A label is held to the syntax of a host name here, which
+    /// is stricter:
+    ///
+    /// > "They must start with a letter, end with a letter or digit, and have
+    /// > as interior characters only letters, digits, and hyphen. [...] Labels
+    /// > must be 63 characters or less."
+    /// >
+    /// > [RFC 1034, section 3.5](https://www.rfc-editor.org/rfc/rfc1034#section-3.5)
+    ///
+    /// A label may start with a digit as well:
+    ///
+    /// > "the restriction on the first character is relaxed to allow either a
+    /// > letter or a digit."
+    /// >
+    /// > [RFC 1123, section 2.1](https://www.rfc-editor.org/rfc/rfc1123#section-2.1)
+    fn is_label(label: &str) -> bool {
+        (1..=63).contains(&label.len())
+            && label.starts_with(|first: char| first.is_ascii_alphanumeric())
+            && label.ends_with(|last: char| last.is_ascii_alphanumeric())
+            && label
+                .chars()
+                .all(|interior| interior.is_ascii_alphanumeric() || interior == '-')
+    }
+
+    /// Writes the host as it stands in a URL, where an IPv6 address is
+    /// enclosed in brackets (RFC 3986, section 3.2.2).
+    fn in_url(&self) -> String {
+        match &self.0 {
+            Kind::Ipv6(address) => format!("[{address}]"),
+            Kind::Name(name) => name.clone(),
+        }
+    }
+}
+
+/// Tells that a text is not a [`Host`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidHost {
+    given: String,
+}
+
+impl fmt::Display for InvalidHost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "`{}` is not a host: \
+             expected a host name (RFC 1123), an IPv4 address, or an IPv6 address without brackets",
+            self.given
+        )
+    }
+}
+
+impl Error for InvalidHost {}
 
 /// The port of an [`Endpoint`]: any port number but 0.
 ///
@@ -77,6 +202,71 @@ mod tests {
     }
 
     #[test]
+    fn an_ipv6_endpoint_puts_its_host_in_brackets_in_a_url() {
+        let endpoint = endpoint("2001:db8::1", 8010);
+
+        assert_eq!(endpoint.url_for("/"), "http://[2001:db8::1]:8010/");
+    }
+
+    #[test]
+    fn a_host_is_a_host_name_an_ipv4_or_an_ipv6_address() {
+        for host in [
+            "node",
+            "node.example",
+            "Node-1.example",
+            "1node",
+            "123.example",
+            "192.0.2.1",
+            "2001:db8::1",
+        ] {
+            assert!(Host::new(host).is_ok(), "{host}");
+        }
+    }
+
+    #[test]
+    fn an_ipv6_address_in_brackets_is_no_host() {
+        assert!(Host::new("[2001:db8::1]").is_err());
+    }
+
+    #[test]
+    fn a_text_that_is_no_host_name_is_no_host() {
+        for host in [
+            "",
+            "node_1",
+            "-node",
+            "node-",
+            "node..example",
+            "node.example.",
+            "node:8010",
+            "http://node",
+        ] {
+            assert!(Host::new(host).is_err(), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_label_of_a_host_name_has_at_most_63_characters() {
+        assert!(Host::new(&"a".repeat(63)).is_ok());
+        assert!(Host::new(&"a".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn a_host_name_has_at_most_253_characters() {
+        let name_of_253 = ["a"; 127].join(".");
+        let name_of_254 = format!("a{name_of_253}");
+
+        assert!(Host::new(&name_of_253).is_ok());
+        assert!(Host::new(&name_of_254).is_err());
+    }
+
+    #[test]
+    fn a_refused_host_tells_what_it_was_given() {
+        let refusal = Host::new("node_1").unwrap_err();
+
+        assert!(refusal.to_string().contains("node_1"), "{refusal}");
+    }
+
+    #[test]
     fn a_port_is_any_number_but_0() {
         assert!(Port::new(0).is_err());
         assert!(Port::new(1).is_ok());
@@ -89,6 +279,6 @@ pub(crate) mod fixtures {
     use super::*;
 
     pub(crate) fn endpoint(host: &str, port: u16) -> Endpoint {
-        Endpoint::http(host, Port::new(port).unwrap())
+        Endpoint::http(Host::new(host).unwrap(), Port::new(port).unwrap())
     }
 }

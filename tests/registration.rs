@@ -5,7 +5,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use nmoose::is04::registration::{self, NextRequest, Registration};
-use nmoose::{Endpoint, Node, Port};
+use nmoose::{Endpoint, Host, Node, Port};
 
 const NODE_ID: &str = "5cc590a5-c2ae-4afa-8e7b-9d5479af7471";
 
@@ -101,7 +101,7 @@ impl<'r> FakeAdapter<'r> {
 }
 
 fn endpoint(host: &str, port: u16) -> Endpoint {
-    Endpoint::http(host, Port::new(port).unwrap())
+    Endpoint::http(Host::new(host).unwrap(), Port::new(port).unwrap())
 }
 
 fn a_node_registers_at(registry: &mut FakeRegistry) {

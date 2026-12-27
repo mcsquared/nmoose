@@ -17,6 +17,10 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 
 - `Node::new` takes the `Endpoint` at which the node's API is reached
 - `Endpoint::http` takes a `Port` instead of a number. `Port::new` refuses 0
+- `Endpoint::http` takes a `Host` instead of a text. `Host::new` refuses a
+  text that is not a host name, an IPv4 address or an IPv6 address. A host
+  name is read according to RFC 1123
+- An IPv6 host is given without brackets, as `std::net` takes it
 - A registration that the registry answers with a 4xx is not retried
 
 ## [0.0.1] - 2026-12-24

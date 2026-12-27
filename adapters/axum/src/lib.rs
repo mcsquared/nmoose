@@ -6,11 +6,11 @@
 //!
 //! # Examples
 //! ```no_run
-//! # use nmoose::{Endpoint, Node, NodeId, Port, is04::node_api::NodeApi};
+//! # use nmoose::{Endpoint, Host, Node, NodeId, Port, is04::node_api::NodeApi};
 //! # use uuid::Uuid;
 //! # #[tokio::main]
 //! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # let endpoint = Endpoint::http("node", Port::new(8010)?);
+//! # let endpoint = Endpoint::http(Host::new("node")?, Port::new(8010)?);
 //! # let node = Node::new(NodeId::from(Uuid::new_v4()), endpoint);
 //! let node_api = NodeApi::new(node);
 //!

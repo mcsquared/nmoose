@@ -33,11 +33,11 @@
 //!
 //! ```
 //! # use uuid::Uuid;
-//! # use nmoose::{Endpoint, Node, NodeId, Port};
+//! # use nmoose::{Endpoint, Host, Node, NodeId, Port};
 //! use nmoose::is04::node_api::{NodeApi, Request};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # let endpoint = Endpoint::http("node", Port::new(8080)?);
+//! # let endpoint = Endpoint::http(Host::new("node")?, Port::new(8080)?);
 //! # let node = Node::new(NodeId::from(Uuid::new_v4()), endpoint);
 //! # let node_api = NodeApi::new(node);
 //! let request = http::Request::get("/x-nmos/node/v1.3/self").body(())?;

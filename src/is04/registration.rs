@@ -10,12 +10,12 @@
 //! ```
 //! # use std::time::Instant;
 //! # use uuid::Uuid;
-//! # use nmoose::{Endpoint, Node, NodeId, Port};
+//! # use nmoose::{Endpoint, Host, Node, NodeId, Port};
 //! use nmoose::is04::registration::{NextRequest, Registration};
 //!
-//! let node_endpoint = Endpoint::http("node", Port::new(8080)?);
+//! let node_endpoint = Endpoint::http(Host::new("node")?, Port::new(8080)?);
 //! let node = Node::new(NodeId::from(Uuid::new_v4()), node_endpoint);
-//! let registry = Endpoint::http("registry", Port::new(8010)?);
+//! let registry = Endpoint::http(Host::new("registry")?, Port::new(8010)?);
 //! let mut registration = Registration::new(&node, registry);
 //! let mut now = Instant::now();
 //! let mut answers = [None, Some(503), Some(201)].into_iter();

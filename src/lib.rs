@@ -8,5 +8,5 @@ mod node;
 
 pub mod is04;
 
-pub use endpoint::{Endpoint, InvalidPort, Port};
+pub use endpoint::{Endpoint, Host, InvalidHost, InvalidPort, Port};
 pub use node::{Node, NodeId};
