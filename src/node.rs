@@ -99,12 +99,14 @@ mod tests {
 pub(crate) mod fixtures {
     use super::*;
 
+    use crate::endpoint::fixtures::endpoint;
+
     pub(crate) const NODE_ID: &str = "5cc590a5-c2ae-4afa-8e7b-9d5479af7471";
 
     pub(crate) fn node() -> Node {
         Node::new(
             Uuid::parse_str(NODE_ID).unwrap().into(),
-            Endpoint::http("node.example", 8010),
+            endpoint("node.example", 8010),
         )
     }
 }

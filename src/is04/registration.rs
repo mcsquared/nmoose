@@ -10,11 +10,12 @@
 //! ```
 //! # use std::time::Instant;
 //! # use uuid::Uuid;
-//! # use nmoose::{Endpoint, Node, NodeId};
+//! # use nmoose::{Endpoint, Node, NodeId, Port};
 //! use nmoose::is04::registration::{NextRequest, Registration};
 //!
-//! let node = Node::new(NodeId::from(Uuid::new_v4()), Endpoint::http("node", 8080));
-//! let registry = Endpoint::http("registry", 8010);
+//! let node_endpoint = Endpoint::http("node", Port::new(8080)?);
+//! let node = Node::new(NodeId::from(Uuid::new_v4()), node_endpoint);
+//! let registry = Endpoint::http("registry", Port::new(8010)?);
 //! let mut registration = Registration::new(&node, registry);
 //! let mut now = Instant::now();
 //! let mut answers = [None, Some(503), Some(201)].into_iter();
@@ -36,6 +37,7 @@
 //! }
 //!
 //! assert_eq!(answers.next(), None);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 use std::time::{Duration, Instant};
@@ -235,6 +237,7 @@ mod tests {
 
     use super::*;
 
+    use crate::endpoint::fixtures::endpoint;
     use crate::node::fixtures::{NODE_ID, node};
 
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -244,7 +247,7 @@ mod tests {
     }
 
     fn registration() -> Registration {
-        Registration::new(&node(), Endpoint::http("registry", 8235))
+        Registration::new(&node(), endpoint("registry", 8235))
     }
 
     fn due(next: NextRequest) -> Request {

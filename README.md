@@ -28,7 +28,7 @@ use nmoose::is04::{
     node_api::NodeApi,
     registration::Registration,
 };
-use nmoose::{Endpoint, Node, NodeId};
+use nmoose::{Endpoint, Node, NodeId, Port};
 use nmoose_reqwest::ReqwestRegistration;
 
 #[tokio::main]
@@ -37,13 +37,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port: u16 = env::var("NMOOSE_PORT")?.parse()?;
     let registry = Endpoint::http(
         &env::var("NMOOSE_REGISTRY_HOST")?,
-        env::var("NMOOSE_REGISTRY_PORT")?.parse()?,
+        Port::new(env::var("NMOOSE_REGISTRY_PORT")?.parse()?)?,
     );
 
     // A node. A real one would keep its id across restarts;
     // new_v4() is for this example only. The endpoint is where
     // registries and controllers reach the node's API.
-    let node = Node::new(NodeId::from(Uuid::new_v4()), Endpoint::http(&host, port));
+    let node = Node::new(
+        NodeId::from(Uuid::new_v4()),
+        Endpoint::http(&host, Port::new(port)?),
+    );
 
     // A node's registration
     let registration = Registration::new(&node, registry);

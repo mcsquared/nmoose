@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use nmoose::is04::registration::{self, NextRequest, Registration};
-use nmoose::{Endpoint, Node};
+use nmoose::{Endpoint, Node, Port};
 
 use super::{ReqwestRegistration, now};
 
@@ -58,7 +58,7 @@ impl FakeRegistry {
     }
 
     fn endpoint(&self) -> Endpoint {
-        Endpoint::http(LOCALHOST, self.port)
+        Endpoint::http(LOCALHOST, Port::new(self.port).unwrap())
     }
 
     fn received(&self) -> Vec<Arrived> {
@@ -87,7 +87,10 @@ async fn answers(
 const LOCALHOST: &str = "127.0.0.1";
 
 fn any_node() -> Node {
-    Node::new(Uuid::new_v4().into(), Endpoint::http("node", 8080))
+    Node::new(
+        Uuid::new_v4().into(),
+        Endpoint::http("node", Port::new(8080).unwrap()),
+    )
 }
 
 fn first_request_of(registration: &Registration) -> registration::Request {

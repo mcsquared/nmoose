@@ -16,6 +16,7 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 ### Changed
 
 - `Node::new` takes the `Endpoint` at which the node's API is reached
+- `Endpoint::http` takes a `Port` instead of a number. `Port::new` refuses 0
 - A registration that the registry answers with a 4xx is not retried
 
 ## [0.0.1] - 2026-12-24

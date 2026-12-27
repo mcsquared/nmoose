@@ -5,7 +5,7 @@ use axum::{
     response::Response,
 };
 use nmoose::is04::node_api::{self, NodeApi};
-use nmoose::{Endpoint, Node};
+use nmoose::{Endpoint, Node, Port};
 use nmoose_axum::router;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 fn api() -> NodeApi {
     NodeApi::new(Node::new(
         Uuid::new_v4().into(),
-        Endpoint::http("node", 8080),
+        Endpoint::http("node", Port::new(8080).unwrap()),
     ))
 }
 
