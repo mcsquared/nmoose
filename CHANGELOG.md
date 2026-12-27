@@ -20,7 +20,7 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 - `Endpoint::http` takes a `Host` instead of a text. `Host::new` refuses a
   text that is not a host name, an IPv4 address or an IPv6 address. A host
   name is read according to RFC 1123, and refused when its last label is a
-  number, such as `0x10` or `node.123`
+  number, such as `0x10` or `node.123`. A host name is kept in lowercase
 - An IPv6 host is given without brackets, as `std::net` takes it
 - A registration that the registry answers with a 4xx is not retried
 

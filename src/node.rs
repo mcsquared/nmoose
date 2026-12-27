@@ -47,7 +47,7 @@ impl Node {
     /// Creates an NMOS node with the given `id`, whose Node API is reached at
     /// `endpoint`.
     ///
-    /// The node tells registries and controllers the endpoint as it is given. It
+    /// The node tells registries and controllers this endpoint. It
     /// does not listen there: serving the Node API is done by an adapter.
     pub fn new(id: NodeId, endpoint: Endpoint) -> Self {
         Self { id, endpoint }

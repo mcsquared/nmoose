@@ -40,6 +40,13 @@ enum Kind {
     /// An IPv6 address, which is written in brackets in a URL.
     Ipv6(Ipv6Addr),
     Ipv4(Ipv4Addr),
+    /// A host name, in lowercase however it was given:
+    ///
+    /// > "Although host is case-insensitive, producers and normalizers should
+    /// > use lowercase for registered names and hexadecimal addresses for the
+    /// > sake of uniformity"
+    /// >
+    /// > [RFC 3986, section 3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)
     Name(String),
 }
 
@@ -73,6 +80,10 @@ impl Host {
     /// registries and controllers, which do not all read a host the same
     /// way. So a host is refused where they could differ.
     ///
+    /// A host is told as all of them read it, which is not always as it was
+    /// given: a host name is kept in lowercase, and an IPv6 address as
+    /// [`std::net`] writes it, e.g. `2001:db8::1` for `2001:DB8:0:0:0:0:0:1`.
+    ///
     /// For now, a registry's host follows the same rules, though only the
     /// node reads it. A registry's host name may need to be more permissive,
     /// e.g. to take an underscore, as container names have them, or the dot
@@ -100,7 +111,7 @@ impl Host {
             ));
         }
 
-        Ok(Self(Kind::Name(host.to_string())))
+        Ok(Self(Kind::Name(host.to_ascii_lowercase())))
     }
 
     fn is_name(host: &str) -> bool {
@@ -301,6 +312,25 @@ mod tests {
         ] {
             assert!(Host::new(host).is_ok(), "{host}");
         }
+    }
+
+    #[test]
+    fn a_host_name_is_kept_in_lowercase() {
+        let endpoint = endpoint("Node-1.Example", 8010);
+
+        assert_eq!(endpoint.url_for("/"), "http://node-1.example:8010/");
+    }
+
+    #[test]
+    fn a_host_name_is_the_same_host_in_any_case() {
+        assert_eq!(Host::new("Node.Example"), Host::new("node.example"));
+    }
+
+    #[test]
+    fn an_ipv6_address_is_kept_as_std_net_writes_it() {
+        let endpoint = endpoint("2001:DB8:0:0:0:0:0:1", 8010);
+
+        assert_eq!(endpoint.url_for("/"), "http://[2001:db8::1]:8010/");
     }
 
     #[test]
