@@ -35,11 +35,10 @@ use nmoose_reqwest::ReqwestRegistration;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let host = env::var("NMOOSE_HOST")?;
     let port: u16 = env::var("NMOOSE_PORT")?.parse()?;
-    let registry = env::var("NMOOSE_REGISTRY")?;
-    let (registry_host, registry_port) = registry
-        .rsplit_once(':')
-        .ok_or("NMOOSE_REGISTRY is not in the form host:port")?;
-    let registry = Endpoint::http(registry_host, registry_port.parse()?);
+    let registry = Endpoint::http(
+        &env::var("NMOOSE_REGISTRY_HOST")?,
+        env::var("NMOOSE_REGISTRY_PORT")?.parse()?,
+    );
 
     // A node. A real one would keep its id across restarts;
     // new_v4() is for this example only. The endpoint is where
@@ -85,10 +84,13 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 uuid = { version = "1", features = ["v4"] }
 ```
 
-Then tell the node where to listen and where its registry is, and run it:
+Then tell the node at which host and port it is reached and where its
+registry is, and run it:
 
 ```sh
-NMOOSE_PORT=8080 NMOOSE_REGISTRY=registry.example:8010 cargo run
+NMOOSE_HOST=node.example NMOOSE_PORT=8080 \
+NMOOSE_REGISTRY_HOST=registry.example NMOOSE_REGISTRY_PORT=8010 \
+cargo run
 ```
 
 nmoose builds with Rust 1.89 or newer.

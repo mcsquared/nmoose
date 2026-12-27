@@ -18,11 +18,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let host = env::var("NMOOSE_HOST")?;
     let port: u16 = env::var("NMOOSE_PORT")?.parse()?;
-    let registry = env::var("NMOOSE_REGISTRY")?;
-    let (registry_host, registry_port) = registry
-        .rsplit_once(':')
-        .ok_or("NMOOSE_REGISTRY is not in the form host:port")?;
-    let registry = Endpoint::http(registry_host, registry_port.parse()?);
+    let registry = Endpoint::http(
+        &env::var("NMOOSE_REGISTRY_HOST")?,
+        env::var("NMOOSE_REGISTRY_PORT")?.parse()?,
+    );
 
     let node = Node::new(
         Uuid::parse_str("160fccc7-62b0-46ba-a53b-5e97959c33c4")?.into(),

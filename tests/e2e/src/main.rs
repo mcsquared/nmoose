@@ -241,7 +241,9 @@ impl NodeUnderTest {
             "--env",
             &format!("NMOOSE_PORT={NODE_PORT}"),
             "--env",
-            &format!("NMOOSE_REGISTRY={}:{REGISTRY_PORT}", node.tester()),
+            &format!("NMOOSE_REGISTRY_HOST={}", node.tester()),
+            "--env",
+            &format!("NMOOSE_REGISTRY_PORT={REGISTRY_PORT}"),
             NODE_IMAGE,
         ])?;
 
