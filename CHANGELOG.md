@@ -17,6 +17,8 @@ Entries name the crate they concern, where it is not the `nmoose` core.
   always empty, a vendor cannot name services yet.
 - The Node API serves empty `/devices` and `/senders`. A vendor cannot describe
   devices or senders yet
+- The Node API answers with `Access-Control-Allow-Origin: *`, so that a
+  controller in a browser, served from elsewhere, may read it
 
 ### Changed
 

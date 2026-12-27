@@ -160,7 +160,8 @@ impl Answer {
     }
 
     /// Returns the headers as name and value pairs. Today, that is the `Content-Type` of
-    /// the body, so an answer without a body has none.
+    /// the body, which an answer without a body does not have, and
+    /// `Access-Control-Allow-Origin`.
     pub fn headers(&self) -> &[(String, String)] {
         &self.headers
     }
@@ -173,18 +174,27 @@ impl Answer {
     fn json(status: Status, body: &Value) -> Self {
         // "All APIs MUST provide a JSON representation signalled via Content-Type: application/json headers."
         // See https://specs.amwa.tv/is-04/v1.3.3/APIs/#content-types
-        Self {
+        Self::new(
             status,
-            headers: vec![("Content-Type".to_string(), "application/json".to_string())],
-            body: body.to_string(),
-        }
+            vec![("Content-Type".to_string(), "application/json".to_string())],
+            body.to_string(),
+        )
     }
 
     fn empty(status: Status) -> Self {
+        Self::new(status, Vec::new(), String::new())
+    }
+
+    fn new(status: Status, mut headers: Vec<(String, String)>, body: String) -> Self {
+        // "all NMOS APIs MUST implement valid CORS HTTP headers in responses to all requests."
+        // Any origin may read an answer. Pre-flight `OPTIONS` requests are not answered yet.
+        // See https://specs.amwa.tv/is-04/v1.3.3/APIs%20-%20Server%20Side%20Implementation%20Notes/#cross-origin-resource-sharing-cors
+        headers.push(("Access-Control-Allow-Origin".to_string(), "*".to_string()));
+
         Self {
             status,
-            headers: Vec::new(),
-            body: String::new(),
+            headers,
+            body,
         }
     }
 }
@@ -199,22 +209,48 @@ mod tests {
         serde_json::from_str(answer.body()).unwrap()
     }
 
+    fn header<'a>(answer: &'a Answer, name: &str) -> Option<&'a str> {
+        answer
+            .headers()
+            .iter()
+            .find(|(header, _)| header == name)
+            .map(|(_, value)| value.as_str())
+    }
+
     #[test]
     fn a_path_with_nothing_there_is_not_found() {
         let answer = NodeApi::new(node()).answer(&Request::new("/nowhere"));
 
         assert_eq!(answer.status(), Status::NotFound);
-        assert_eq!(answer.headers(), []);
+        assert_eq!(header(&answer, "Content-Type"), None);
         assert_eq!(answer.body(), "");
     }
 
     #[test]
     fn an_answer_with_a_body_declares_it_as_json() {
-        let declared_as_json = [("Content-Type".to_string(), "application/json".to_string())];
-
         let answer = NodeApi::new(node()).answer(&Request::new("/x-nmos/node/v1.3/self"));
 
-        assert_eq!(answer.headers(), declared_as_json);
+        assert_eq!(header(&answer, "Content-Type"), Some("application/json"));
+    }
+
+    #[test]
+    fn every_answer_allows_any_origin_to_read_it() {
+        let node_api = NodeApi::new(node());
+
+        for path in [
+            "/x-nmos/node/v1.3/",
+            "/x-nmos/node/v1.3/self",
+            "/x-nmos/node/v1.3/devices",
+            "/nowhere",
+        ] {
+            let answer = node_api.answer(&Request::new(path));
+
+            assert_eq!(
+                header(&answer, "Access-Control-Allow-Origin"),
+                Some("*"),
+                "{path}"
+            );
+        }
     }
 
     #[test]

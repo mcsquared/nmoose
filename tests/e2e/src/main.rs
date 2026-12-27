@@ -26,11 +26,7 @@ const SPEC_CACHE_VOLUME: &str = "nmoose-e2e-spec-cache:/home/nmos-testing/cache"
 const ACCEPTANCE_TESTS: &[AcceptanceTest] = &[
     AcceptanceTest::passing("IS-04-01", "test_04"),
     AcceptanceTest::passing("IS-04-01", "test_20"),
-    AcceptanceTest::pending(
-        "IS-04-01",
-        "auto_node_4",
-        "'Access-Control-Allow-Origin' not in CORS headers",
-    ),
+    AcceptanceTest::passing("IS-04-01", "auto_node_4"),
 ];
 
 fn main() -> ExitCode {
