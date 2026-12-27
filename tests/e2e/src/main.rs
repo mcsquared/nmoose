@@ -26,6 +26,11 @@ const SPEC_CACHE_VOLUME: &str = "nmoose-e2e-spec-cache:/home/nmos-testing/cache"
 const ACCEPTANCE_TESTS: &[AcceptanceTest] = &[
     AcceptanceTest::passing("IS-04-01", "test_04"),
     AcceptanceTest::passing("IS-04-01", "test_20"),
+    AcceptanceTest::pending(
+        "IS-04-01",
+        "auto_node_4",
+        "'Access-Control-Allow-Origin' not in CORS headers",
+    ),
 ];
 
 fn main() -> ExitCode {
@@ -103,9 +108,20 @@ impl AcceptanceTest {
     }
 
     fn run_against(&self, node: &NodeUnderTest) -> Result<Verdict, String> {
-        let report = node.run_nmos_testing(self.suite, self.test)?;
+        let report = node.run_nmos_testing(self.suite, self.selection())?;
 
         self.judge(&report)
+    }
+
+    /// What `nmos-testing` takes as `--selection` to run this test. A test it
+    /// generates from the API's specification, named `auto_...`, cannot be
+    /// selected on its own, only together with all of them, as `auto`.
+    fn selection(&self) -> &'static str {
+        if self.test.starts_with("auto_") {
+            "auto"
+        } else {
+            self.test
+        }
     }
 
     fn judge(&self, report: &Report) -> Result<Verdict, String> {
@@ -265,10 +281,10 @@ impl NodeUnderTest {
         }
     }
 
-    fn run_nmos_testing(&self, suite: &str, test: &str) -> Result<Report, String> {
+    fn run_nmos_testing(&self, suite: &str, selection: &str) -> Result<Report, String> {
         let tests = format!(
             "python3 nmos-test.py suite {suite} --host {} --port {NODE_PORT} --version v1.3 \
-             --selection {test} --output {RESULTS_IN_TESTER}; \
+             --selection {selection} --output {RESULTS_IN_TESTER}; \
              echo '{RESULTS_MARKER}'; cat {RESULTS_IN_TESTER}",
             self.name
         );
@@ -353,6 +369,7 @@ mod tests {
     const PASSING: AcceptanceTest = AcceptanceTest::passing("IS-04-01", "test_04");
     const PENDING: AcceptanceTest =
         AcceptanceTest::pending("IS-04-01", "test_20", "Unable to find expected key: 'href'");
+    const AUTOMATIC: AcceptanceTest = AcceptanceTest::passing("IS-04-01", "auto_node_4");
 
     #[test]
     fn an_acceptance_test_accepts_a_report_in_which_it_passed() {
@@ -469,5 +486,15 @@ mod tests {
             PENDING.judge(&report),
             Err("nmos-testing did not run it".to_string())
         );
+    }
+
+    #[test]
+    fn an_acceptance_test_is_selected_by_its_name() {
+        assert_eq!(PASSING.selection(), "test_04");
+    }
+
+    #[test]
+    fn an_automatic_test_is_selected_with_all_automatic_tests() {
+        assert_eq!(AUTOMATIC.selection(), "auto");
     }
 }
