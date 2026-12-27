@@ -13,6 +13,8 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 
 - The node resource carries `href`, the URL of the node's API
 - The node resource carries `api`, the version and the endpoint of the node's API
+- The node resource carries `services`, which the node schema requires. It is
+  always empty, a vendor cannot name services yet.
 
 ### Changed
 

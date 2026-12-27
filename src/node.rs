@@ -66,6 +66,7 @@ impl Node {
                 "versions": ["v1.3"],
                 "endpoints": [self.endpoint.json()],
             },
+            "services": [],
         })
     }
 }
@@ -100,6 +101,7 @@ mod tests {
                         { "host": "node.example", "port": 8010, "protocol": "http" },
                     ],
                 },
+                "services": [],
             })
         );
     }

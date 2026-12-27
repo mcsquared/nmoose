@@ -29,7 +29,7 @@ const ACCEPTANCE_TESTS: &[AcceptanceTest] = &[
     AcceptanceTest::pending(
         "IS-04-01",
         "test_20",
-        "Unable to find expected key: 'services'",
+        "Unexpected response from the Node API: <Response [404]>",
     ),
 ];
 
