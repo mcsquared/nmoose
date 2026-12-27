@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::fmt;
-use std::net::Ipv6Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// A network endpoint specified by a protocol, a [`Host`] and a [`Port`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +39,7 @@ pub struct Host(Kind);
 enum Kind {
     /// An IPv6 address, which is written in brackets in a URL.
     Ipv6(Ipv6Addr),
-    /// A host name. An IPv4 address is one by its syntax, and is kept as one.
+    Ipv4(Ipv4Addr),
     Name(String),
 }
 
@@ -58,17 +58,20 @@ impl Host {
     /// than it is in octets, so 255 octets are 253 characters.
     const LONGEST_NAME: usize = 253;
 
-    /// Reads a host from text. An IPv6 address is read as [`std::net`] reads
-    /// it, so it is given without brackets, e.g. `::1`.
+    /// Reads a host from text. Addresses are read as [`std::net`] reads them,
+    /// so an IPv6 address is given without brackets, e.g. `::1`.
     ///
     /// A host name is read according to RFC 1123: labels of letters, digits
     /// and hyphens, separated by dots. A label neither starts nor ends with
-    /// a hyphen. The lengths are those of RFC 1034: a label has at most 63
-    /// characters, the name at most 253.
+    /// a hyphen, and the last label is not a number, neither in digits nor
+    /// in hexadecimal like `0x10`. The lengths are those of RFC 1034: a label
+    /// has at most 63 characters, the name at most 253.
     ///
     /// The node schema of IS-04 lets more pass as a host name. This does not:
     /// the host stands in the node's `href` too, and not every text the
-    /// schema lets pass makes a URL there.
+    /// schema lets pass makes a URL there. A node tells its host to
+    /// registries and controllers, which do not all read a host the same
+    /// way. So a host is refused where they could differ.
     ///
     /// For now, a registry's host follows the same rules, though only the
     /// node reads it. A registry's host name may need to be more permissive,
@@ -84,17 +87,65 @@ impl Host {
         if let Ok(address) = host.parse() {
             return Ok(Self(Kind::Ipv6(address)));
         }
-        if Self::is_name(host) {
-            return Ok(Self(Kind::Name(host.to_string())));
+        if let Ok(address) = host.parse() {
+            return Ok(Self(Kind::Ipv4(address)));
+        }
+        if !Self::is_name(host) {
+            return Err(InvalidHost::new(host, Reason::NoHost));
+        }
+        if let Some(number) = Self::number_at_the_end_of(host) {
+            return Err(InvalidHost::new(
+                host,
+                Reason::EndsInNumber(number.to_string()),
+            ));
         }
 
-        Err(InvalidHost {
-            given: host.to_string(),
-        })
+        Ok(Self(Kind::Name(host.to_string())))
     }
 
     fn is_name(host: &str) -> bool {
         host.len() <= Self::LONGEST_NAME && host.split('.').all(Self::is_label)
+    }
+
+    /// The last label of a name, if it is a number. Such a name is refused,
+    /// as a URL would take it for an IPv4 address:
+    ///
+    /// > "a valid host name can never have the dotted-decimal form #.#.#.#,
+    /// > since at least the highest-level component label will be alphabetic."
+    /// >
+    /// > [RFC 1123, section 2.1](https://www.rfc-editor.org/rfc/rfc1123#section-2.1)
+    ///
+    /// The last label does not have to be alphabetic here. It is refused only
+    /// when it is a number.
+    fn number_at_the_end_of(name: &str) -> Option<&str> {
+        name.rsplit('.').next().filter(|last| Self::is_number(last))
+    }
+
+    /// A number is what the routines that turn a text into an address read as
+    /// one, and that is more than digits:
+    ///
+    /// > "some implementations allow each dotted part to be interpreted as
+    /// > decimal, octal, or hexadecimal, as specified in the C language (i.e.,
+    /// > a leading 0x or 0X implies hexadecimal; a leading 0 implies octal;
+    /// > otherwise, the number is interpreted as decimal)."
+    /// >
+    /// > [RFC 3986, section 7.4](https://www.rfc-editor.org/rfc/rfc3986#section-7.4)
+    ///
+    /// Which labels are numbers is taken from the URL Standard, by which
+    /// browsers read a host. A label of digits is one, and so is
+    ///
+    /// > "\"0X\" or \"0x\", followed by zero or more ASCII hex digits."
+    /// >
+    /// > [URL Standard, ends in a number checker](https://url.spec.whatwg.org/commit-snapshots/a08ef586d5425254f5555838ab91ef80445b5843/#ends-in-a-number-checker)
+    ///
+    /// So `0x` without a digit is a number too.
+    fn is_number(label: &str) -> bool {
+        let hexadecimal = label.strip_prefix("0x").or(label.strip_prefix("0X"));
+
+        match hexadecimal {
+            Some(digits) => digits.chars().all(|digit| digit.is_ascii_hexdigit()),
+            None => label.chars().all(|digit| digit.is_ascii_digit()),
+        }
     }
 
     /// The node schema gives `host` the format `hostname`, which JSON Schema
@@ -128,6 +179,7 @@ impl Host {
     fn in_url(&self) -> String {
         match &self.0 {
             Kind::Ipv6(address) => format!("[{address}]"),
+            Kind::Ipv4(address) => address.to_string(),
             Kind::Name(name) => name.clone(),
         }
     }
@@ -137,16 +189,42 @@ impl Host {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidHost {
     given: String,
+    reason: Reason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Reason {
+    /// Neither a host name nor an address.
+    NoHost,
+    /// A host name by RFC 1123, whose last label is this number.
+    EndsInNumber(String),
+}
+
+impl InvalidHost {
+    fn new(given: &str, reason: Reason) -> Self {
+        Self {
+            given: given.to_string(),
+            reason,
+        }
+    }
 }
 
 impl fmt::Display for InvalidHost {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "`{}` is not a host: \
-             expected a host name (RFC 1123), an IPv4 address, or an IPv6 address without brackets",
-            self.given
-        )
+        write!(f, "`{}` is not a host: ", self.given)?;
+
+        match &self.reason {
+            Reason::NoHost => write!(
+                f,
+                "expected a host name (RFC 1123), an IPv4 address, \
+                 or an IPv6 address without brackets"
+            ),
+            Reason::EndsInNumber(number) => write!(
+                f,
+                "its last label `{number}` is a number, \
+                 and a URL would take such a name for an IPv4 address"
+            ),
+        }
     }
 }
 
@@ -216,6 +294,8 @@ mod tests {
             "Node-1.example",
             "1node",
             "123.example",
+            "0x10.example",
+            "0xg",
             "192.0.2.1",
             "2001:db8::1",
         ] {
@@ -260,10 +340,38 @@ mod tests {
     }
 
     #[test]
+    fn a_name_whose_last_label_is_a_number_is_no_host() {
+        for host in [
+            "123",
+            "node.123",
+            "192.0.2",
+            "192.0.2.256",
+            "0x10",
+            "0X1F",
+            "0x",
+            "node.0x10",
+        ] {
+            assert!(Host::new(host).is_err(), "{host}");
+        }
+    }
+
+    #[test]
     fn a_refused_host_tells_what_it_was_given() {
         let refusal = Host::new("node_1").unwrap_err();
 
         assert!(refusal.to_string().contains("node_1"), "{refusal}");
+    }
+
+    #[test]
+    fn a_name_refused_for_its_last_label_tells_that_it_is_a_number() {
+        let refusal = Host::new("node.0x10").unwrap_err();
+
+        assert!(
+            refusal
+                .to_string()
+                .contains("its last label `0x10` is a number"),
+            "{refusal}"
+        );
     }
 
     #[test]
