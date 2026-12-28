@@ -23,6 +23,14 @@ const REGISTRY_PORT: &str = "5102";
 /// A named volume keeps them across runs, so that it pulls at most once an hour.
 const SPEC_CACHE_VOLUME: &str = "nmoose-e2e-spec-cache:/home/nmos-testing/cache";
 
+/// How long `nmos-testing` may take for one run. A run includes fetching the
+/// specification repositories, which took seven minutes on a slow network, so
+/// the limit is generous: it is there to end a test that hangs.
+const TIME_LIMIT_IN_MINUTES: u32 = 10;
+
+/// What `timeout` exits with when it had to end its command.
+const EXIT_CODE_OF_A_TIMEOUT: i32 = 124;
+
 const ACCEPTANCE_TESTS: &[AcceptanceTest] = &[
     AcceptanceTest::passing("IS-04-01", "test_04"),
     AcceptanceTest::passing("IS-04-01", "test_20"),
@@ -280,9 +288,10 @@ impl NodeUnderTest {
 
     fn run_nmos_testing(&self, suite: &str, selection: &str) -> Result<Report, String> {
         let tests = format!(
-            "python3 nmos-test.py suite {suite} --host {} --port {NODE_PORT} --version v1.3 \
-             --selection {selection} --output {RESULTS_IN_TESTER}; \
-             echo '{RESULTS_MARKER}'; cat {RESULTS_IN_TESTER}",
+            "timeout {} python3 nmos-test.py suite {suite} --host {} --port {NODE_PORT} \
+             --version v1.3 --selection {selection} --output {RESULTS_IN_TESTER}; \
+             code=$?; echo '{RESULTS_MARKER}'; cat {RESULTS_IN_TESTER}; exit $code",
+            TIME_LIMIT_IN_MINUTES * 60,
             self.name
         );
         let output = docker_output(&[
@@ -303,6 +312,7 @@ impl NodeUnderTest {
             &tests,
         ])?;
         let run = TesterRun::new(
+            output.status.code(),
             &String::from_utf8_lossy(&output.stdout),
             &String::from_utf8_lossy(&output.stderr),
         );
@@ -312,16 +322,18 @@ impl NodeUnderTest {
     }
 }
 
-/// What the tester's container left behind: on stdout the log of
-/// `nmos-testing`, then [`RESULTS_MARKER`], then the results as JSON.
+/// What the tester's container left behind: the exit code of `nmos-testing`,
+/// and on stdout its log, then [`RESULTS_MARKER`], then the results as JSON.
 struct TesterRun {
+    exit_code: Option<i32>,
     stdout: String,
     stderr: String,
 }
 
 impl TesterRun {
-    fn new(stdout: &str, stderr: &str) -> Self {
+    fn new(exit_code: Option<i32>, stdout: &str, stderr: &str) -> Self {
         Self {
+            exit_code,
             stdout: stdout.to_string(),
             stderr: stderr.to_string(),
         }
@@ -331,7 +343,16 @@ impl TesterRun {
         self.log_and_results().0
     }
 
+    /// Reaching the time limit fails the run. No other exit code tells
+    /// anything: `nmos-testing` exits with 2 whenever a test failed, a
+    /// pending one included.
     fn report(&self) -> Result<Report, String> {
+        if self.exit_code == Some(EXIT_CODE_OF_A_TIMEOUT) {
+            return Err(format!(
+                "nmos-testing did not end within {TIME_LIMIT_IN_MINUTES} minutes"
+            ));
+        }
+
         let results = self.log_and_results().1;
 
         if results.trim().is_empty() {
@@ -519,6 +540,7 @@ mod tests {
     #[test]
     fn a_tester_run_logs_what_it_printed_before_the_results() {
         let run = TesterRun::new(
+            Some(0),
             &format!("the log\n{RESULTS_MARKER}\n{{\"results\": []}}"),
             "",
         );
@@ -529,7 +551,11 @@ mod tests {
     #[test]
     fn a_tester_run_yields_the_report_it_printed_after_its_log() {
         let results = json!({ "results": [{ "name": "test_04", "state": "Pass", "detail": "" }] });
-        let run = TesterRun::new(&format!("the log\n{RESULTS_MARKER}\n{results}"), "");
+        let run = TesterRun::new(
+            Some(0),
+            &format!("the log\n{RESULTS_MARKER}\n{results}"),
+            "",
+        );
 
         let report = run.report().unwrap();
 
@@ -539,6 +565,7 @@ mod tests {
     #[test]
     fn a_tester_run_without_results_tells_what_the_tester_complained_about() {
         let run = TesterRun::new(
+            Some(0),
             &format!("the log\n{RESULTS_MARKER}\n"),
             "cat: /tmp/nmoose-results.json: No such file or directory",
         );
@@ -555,10 +582,34 @@ mod tests {
 
     #[test]
     fn a_tester_run_that_never_got_to_its_results_is_all_log() {
-        let run = TesterRun::new("the log\n", "the tester was not started");
+        let run = TesterRun::new(Some(0), "the log\n", "the tester was not started");
 
         assert_eq!(run.log(), "the log\n");
         assert!(run.report().is_err());
+    }
+
+    #[test]
+    fn a_tester_run_that_reached_the_time_limit_yields_no_report_and_tells_the_limit() {
+        let run = TesterRun::new(Some(124), "the log\n", "");
+
+        assert_eq!(
+            run.report().err(),
+            Some(format!(
+                "nmos-testing did not end within {TIME_LIMIT_IN_MINUTES} minutes"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_tester_run_in_which_a_test_failed_still_yields_its_report() {
+        let results = json!({ "results": [{ "name": "test_04", "state": "Fail", "detail": "" }] });
+        let run = TesterRun::new(
+            Some(2),
+            &format!("the log\n{RESULTS_MARKER}\n{results}"),
+            "",
+        );
+
+        assert!(run.report().is_ok());
     }
 
     #[test]
