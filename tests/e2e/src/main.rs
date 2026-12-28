@@ -302,18 +302,49 @@ impl NodeUnderTest {
             "-c",
             &tests,
         ])?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let (log, results) = stdout.split_once(RESULTS_MARKER).unwrap_or((&stdout, ""));
-        print!("{log}");
+        let run = TesterRun::new(
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        );
+        print!("{}", run.log());
+
+        run.report()
+    }
+}
+
+/// What the tester's container left behind: on stdout the log of
+/// `nmos-testing`, then [`RESULTS_MARKER`], then the results as JSON.
+struct TesterRun {
+    stdout: String,
+    stderr: String,
+}
+
+impl TesterRun {
+    fn new(stdout: &str, stderr: &str) -> Self {
+        Self {
+            stdout: stdout.to_string(),
+            stderr: stderr.to_string(),
+        }
+    }
+
+    fn log(&self) -> &str {
+        self.log_and_results().0
+    }
+
+    fn report(&self) -> Result<Report, String> {
+        let results = self.log_and_results().1;
 
         if results.trim().is_empty() {
-            Err(format!(
-                "nmos-testing wrote no results:\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            ))
+            Err(format!("nmos-testing wrote no results:\n{}", self.stderr))
         } else {
             Report::from_json(results)
         }
+    }
+
+    fn log_and_results(&self) -> (&str, &str) {
+        self.stdout
+            .split_once(RESULTS_MARKER)
+            .unwrap_or((&self.stdout, ""))
     }
 }
 
@@ -483,6 +514,51 @@ mod tests {
             PENDING.judge(&report),
             Err("nmos-testing did not run it".to_string())
         );
+    }
+
+    #[test]
+    fn a_tester_run_logs_what_it_printed_before_the_results() {
+        let run = TesterRun::new(
+            &format!("the log\n{RESULTS_MARKER}\n{{\"results\": []}}"),
+            "",
+        );
+
+        assert_eq!(run.log(), "the log\n");
+    }
+
+    #[test]
+    fn a_tester_run_yields_the_report_it_printed_after_its_log() {
+        let results = json!({ "results": [{ "name": "test_04", "state": "Pass", "detail": "" }] });
+        let run = TesterRun::new(&format!("the log\n{RESULTS_MARKER}\n{results}"), "");
+
+        let report = run.report().unwrap();
+
+        assert_eq!(PASSING.judge(&report), Ok(Verdict::Passed));
+    }
+
+    #[test]
+    fn a_tester_run_without_results_tells_what_the_tester_complained_about() {
+        let run = TesterRun::new(
+            &format!("the log\n{RESULTS_MARKER}\n"),
+            "cat: /tmp/nmoose-results.json: No such file or directory",
+        );
+
+        assert_eq!(
+            run.report().err(),
+            Some(
+                "nmos-testing wrote no results:\n\
+                 cat: /tmp/nmoose-results.json: No such file or directory"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_tester_run_that_never_got_to_its_results_is_all_log() {
+        let run = TesterRun::new("the log\n", "the tester was not started");
+
+        assert_eq!(run.log(), "the log\n");
+        assert!(run.report().is_err());
     }
 
     #[test]
