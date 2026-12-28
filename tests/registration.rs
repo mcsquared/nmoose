@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::Instant;
 
 use serde_json::Value;
@@ -49,8 +50,34 @@ impl FakeRegistry {
         status
     }
 
-    fn transcript(&self) -> Vec<&str> {
-        self.transcript.iter().map(String::as_str).collect()
+    fn transcript(&self) -> Transcript {
+        Transcript(self.transcript.clone())
+    }
+}
+
+/// What a registry saw of a node: one line for each request and its answer.
+#[derive(PartialEq, Eq)]
+struct Transcript(Vec<String>);
+
+impl Transcript {
+    fn of<const N: usize>(lines: [String; N]) -> Self {
+        Self(lines.into())
+    }
+}
+
+/// Writes each line on its own, so that a failed comparison shows two
+/// transcripts to read one below the other.
+impl fmt::Debug for Transcript {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            return write!(f, "\n    (no requests)");
+        }
+
+        for line in &self.0 {
+            write!(f, "\n    {line}")?;
+        }
+
+        Ok(())
     }
 }
 
@@ -123,7 +150,7 @@ fn a_node_is_registered_at_the_registry() {
 
     assert_eq!(
         registry.transcript(),
-        [format!("0s POST node:{NODE_ID} -> 201")]
+        Transcript::of([format!("0s POST node:{NODE_ID} -> 201")])
     );
 }
 
@@ -135,11 +162,11 @@ fn a_node_is_registered_once_the_registry_is_up() {
 
     assert_eq!(
         registry.transcript(),
-        [
+        Transcript::of([
             format!("0s POST node:{NODE_ID} -> no answer"),
             format!("1s POST node:{NODE_ID} -> no answer"),
             format!("2s POST node:{NODE_ID} -> 201"),
-        ]
+        ])
     );
 }
 
@@ -151,11 +178,11 @@ fn a_node_is_registered_once_the_registry_is_ready() {
 
     assert_eq!(
         registry.transcript(),
-        [
+        Transcript::of([
             format!("0s POST node:{NODE_ID} -> 503"),
             format!("1s POST node:{NODE_ID} -> 503"),
             format!("2s POST node:{NODE_ID} -> 201"),
-        ]
+        ])
     );
 }
 
@@ -173,7 +200,7 @@ fn a_node_does_not_register_again_after_a_4xx() {
 
         assert_eq!(
             registry.transcript(),
-            [format!("0s POST node:{NODE_ID} -> {status}")],
+            Transcript::of([format!("0s POST node:{NODE_ID} -> {status}")]),
             "after a {status}, a node does not register again"
         );
     }
