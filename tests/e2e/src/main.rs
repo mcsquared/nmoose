@@ -27,11 +27,7 @@ const ACCEPTANCE_TESTS: &[AcceptanceTest] = &[
     AcceptanceTest::passing("IS-04-01", "test_04"),
     AcceptanceTest::passing("IS-04-01", "test_20"),
     AcceptanceTest::passing("IS-04-01", "auto_node_4"),
-    AcceptanceTest::pending(
-        "IS-04-01",
-        "auto_node_11",
-        "Response schema validation error",
-    ),
+    AcceptanceTest::passing("IS-04-01", "auto_node_11"),
 ];
 
 fn main() -> ExitCode {

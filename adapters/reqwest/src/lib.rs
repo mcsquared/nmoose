@@ -10,13 +10,13 @@
 //!
 //! ```no_run
 //! # use std::time::Duration;
-//! # use nmoose::{Endpoint, Host, Node, NodeId, Port, is04::registration::Registration};
+//! # use nmoose::{Endpoint, Host, Node, NodeId, Port, TaiTime, is04::registration::Registration};
 //! # use reqwest::Client;
 //! # use uuid::Uuid;
 //! # #[tokio::main]
 //! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let endpoint = Endpoint::http(Host::new("node")?, Port::new(8080)?);
-//! # let node = Node::new(NodeId::from(Uuid::new_v4()), endpoint);
+//! # let node = Node::new(NodeId::from(Uuid::new_v4()), endpoint, TaiTime::new(0, 0)?);
 //! let registry = Endpoint::http(Host::new("127.0.0.1")?, Port::new(8010)?);
 //!
 //! let registration = Registration::new(&node, registry);

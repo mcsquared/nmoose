@@ -10,11 +10,12 @@
 //! ```
 //! # use std::time::Instant;
 //! # use uuid::Uuid;
-//! # use nmoose::{Endpoint, Host, Node, NodeId, Port};
+//! # use nmoose::{Endpoint, Host, Node, NodeId, Port, TaiTime};
 //! use nmoose::is04::registration::{NextRequest, Registration};
 //!
 //! let node_endpoint = Endpoint::http(Host::new("node")?, Port::new(8080)?);
-//! let node = Node::new(NodeId::from(Uuid::new_v4()), node_endpoint);
+//! let made_at = TaiTime::new(0, 0)?;
+//! let node = Node::new(NodeId::from(Uuid::new_v4()), node_endpoint, made_at);
 //! let registry = Endpoint::http(Host::new("registry")?, Port::new(8010)?);
 //! let mut registration = Registration::new(&node, registry);
 //! let mut now = Instant::now();

@@ -5,7 +5,7 @@ use reqwest::Client;
 
 use nmoose::is04::node_api::NodeApi;
 use nmoose::is04::registration::Registration;
-use nmoose::{Endpoint, Host, Node, Port};
+use nmoose::{Endpoint, Host, Node, Port, TaiTime};
 use nmoose_reqwest::ReqwestRegistration;
 use uuid::Uuid;
 
@@ -26,6 +26,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let node = Node::new(
         Uuid::parse_str("160fccc7-62b0-46ba-a53b-5e97959c33c4")?.into(),
         Endpoint::http(host, Port::new(port)?),
+        TaiTime::new(0, 0)?,
     );
     let registration = Registration::new(&node, registry);
 

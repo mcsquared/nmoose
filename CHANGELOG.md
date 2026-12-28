@@ -22,10 +22,13 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 - The node resource carries `label`, `description`, `tags`, `caps`, `clocks`
   and `interfaces`, which the node schema requires. They are always empty, a
   vendor cannot describe them yet
+- The node resource carries `version`, the TAI time at which the node was made
 
 ### Changed
 
 - `Node::new` takes the `Endpoint` at which the node's API is reached
+- `Node::new` takes the `TaiTime` at which the node was made. `TaiTime::new`
+  refuses nanoseconds that make a second or more
 - `Endpoint::http` takes a `Port` instead of a number. `Port::new` refuses 0
 - `Endpoint::http` takes a `Host` instead of a text. `Host::new` refuses a
   text that is not a host name, an IPv4 address or an IPv6 address. A host

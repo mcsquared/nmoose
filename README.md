@@ -28,7 +28,7 @@ use nmoose::is04::{
     node_api::NodeApi,
     registration::Registration,
 };
-use nmoose::{Endpoint, Host, Node, NodeId, Port};
+use nmoose::{Endpoint, Host, Node, NodeId, Port, TaiTime};
 use nmoose_reqwest::ReqwestRegistration;
 
 #[tokio::main]
@@ -42,10 +42,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // A node. A real one would keep its id across restarts;
     // new_v4() is for this example only. The endpoint is where
-    // registries and controllers reach the node's API.
+    // registries and controllers reach the node's API. The time
+    // is when the node was made, in TAI. A real one would read
+    // a clock; 0 is for this example only.
     let node = Node::new(
         NodeId::from(Uuid::new_v4()),
         Endpoint::http(host, Port::new(port)?),
+        TaiTime::new(0, 0)?,
     );
 
     // A node's registration
@@ -163,7 +166,7 @@ the infrastructure and the core. Vendors can use the ones for `reqwest` and
 
 JSON is the wire, not the model. A vendor tells the `Node` what its media
 system has, in types that hold NMOS's rules and relations; on this skeleton,
-that is an id and the endpoint of its Node API. The JSON on the wire is
+that is an id, the endpoint of its Node API and the time it was made. The JSON on the wire is
 projected from those types at the edge.
 
 Fundamental decisions like these are written down as Architecture Decision

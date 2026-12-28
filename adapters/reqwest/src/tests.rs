@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use nmoose::is04::registration::{self, NextRequest, Registration};
-use nmoose::{Endpoint, Host, Node, Port};
+use nmoose::{Endpoint, Host, Node, Port, TaiTime};
 
 use super::{ReqwestRegistration, now};
 
@@ -90,6 +90,7 @@ fn any_node() -> Node {
     Node::new(
         Uuid::new_v4().into(),
         Endpoint::http(Host::new("node").unwrap(), Port::new(8080).unwrap()),
+        TaiTime::new(0, 0).unwrap(),
     )
 }
 

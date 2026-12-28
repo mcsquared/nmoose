@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::endpoint::Endpoint;
+use crate::tai::TaiTime;
 
 /// The UUID for a Node.
 ///
@@ -35,22 +36,31 @@ impl fmt::Display for NodeId {
 ///
 /// A vendor creates one for its media system and hands it to a
 /// [`Registration`](crate::is04::registration::Registration) and a
-/// [`NodeApi`](crate::is04::node_api::NodeApi). Today, a node has an id and
-/// the endpoint of its Node API.
+/// [`NodeApi`](crate::is04::node_api::NodeApi). Today, a node has an id, the
+/// endpoint of its Node API and the time it was made.
 #[derive(Debug)]
 pub struct Node {
     id: NodeId,
     endpoint: Endpoint,
+    made_at: TaiTime,
 }
 
 impl Node {
     /// Creates an NMOS node with the given `id`, whose Node API is reached at
-    /// `endpoint`.
+    /// `endpoint`, and which was made at `made_at`.
     ///
     /// The node tells registries and controllers this endpoint. It
     /// does not listen there: serving the Node API is done by an adapter.
-    pub fn new(id: NodeId, endpoint: Endpoint) -> Self {
-        Self { id, endpoint }
+    ///
+    /// The node tells `made_at` as its `version`. A node that is made again
+    /// with the same `id`, but with something else changed, needs a later
+    /// time.
+    pub fn new(id: NodeId, endpoint: Endpoint, made_at: TaiTime) -> Self {
+        Self {
+            id,
+            endpoint,
+            made_at,
+        }
     }
 
     /// Renders the node's JSON resource to be consumed by the
@@ -62,6 +72,11 @@ impl Node {
         // See https://specs.amwa.tv/is-04/v1.3.3/schemas/node/
         json!({
             "id": self.id.to_string(),
+            // "String formatted TAI timestamp (<seconds>:<nanoseconds>) indicating
+            // precisely when an attribute of the resource last changed"
+            // A node cannot change yet, so that is when it was made.
+            // See https://specs.amwa.tv/is-04/v1.3.3/schemas/resource_core/
+            "version": self.made_at.to_string(),
             "label": "",
             "description": "",
             "tags": {},
@@ -102,6 +117,7 @@ mod tests {
             fixtures::node().json(),
             json!({
                 "id": fixtures::NODE_ID,
+                "version": "1439299836:10",
                 "label": "",
                 "description": "",
                 "tags": {},
@@ -126,6 +142,7 @@ pub(crate) mod fixtures {
     use super::*;
 
     use crate::endpoint::fixtures::endpoint;
+    use crate::tai::TaiTime;
 
     pub(crate) const NODE_ID: &str = "5cc590a5-c2ae-4afa-8e7b-9d5479af7471";
 
@@ -133,6 +150,7 @@ pub(crate) mod fixtures {
         Node::new(
             Uuid::parse_str(NODE_ID).unwrap().into(),
             endpoint("node.example", 8010),
+            TaiTime::new(1_439_299_836, 10).unwrap(),
         )
     }
 }

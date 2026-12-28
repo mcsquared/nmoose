@@ -5,7 +5,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use nmoose::is04::registration::{self, NextRequest, Registration};
-use nmoose::{Endpoint, Host, Node, Port};
+use nmoose::{Endpoint, Host, Node, Port, TaiTime};
 
 const NODE_ID: &str = "5cc590a5-c2ae-4afa-8e7b-9d5479af7471";
 
@@ -108,6 +108,7 @@ fn a_node_registers_at(registry: &mut FakeRegistry) {
     let node = Node::new(
         Uuid::parse_str(NODE_ID).unwrap().into(),
         endpoint("node", 8080),
+        TaiTime::new(0, 0).unwrap(),
     );
     let registration = Registration::new(&node, endpoint("registry", 8235));
 
