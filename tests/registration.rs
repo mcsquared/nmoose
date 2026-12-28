@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::fmt;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use uuid::Uuid;
@@ -35,13 +35,19 @@ impl FakeRegistry {
         }
     }
 
-    fn answers(&mut self, second: u64, request: &registration::Request) -> Option<u16> {
+    /// Answers a `request` that the node sent after it had waited for `waited`.
+    fn answers(&mut self, waited: Duration, request: &registration::Request) -> Option<u16> {
         let status = self.first_answers.pop_front().unwrap_or(Some(201));
         let answer = status.map_or("no answer".to_string(), |status| status.to_string());
+        let after = if waited.is_zero() {
+            String::new()
+        } else {
+            format!("after {waited:?}: ")
+        };
 
         let body: Value = serde_json::from_str(request.body()).unwrap();
         self.transcript.push(format!(
-            "{second}s {} {}:{} -> {answer}",
+            "{after}{} {}:{} -> {answer}",
             method(request),
             body["type"].as_str().unwrap(),
             body["data"]["id"].as_str().unwrap(),
@@ -56,6 +62,7 @@ impl FakeRegistry {
 }
 
 /// What a registry saw of a node: one line for each request and its answer.
+/// A line begins with how long the node waited before the request, if it did.
 #[derive(PartialEq, Eq)]
 struct Transcript(Vec<String>);
 
@@ -94,36 +101,38 @@ fn method(request: &registration::Request) -> &'static str {
 /// Its loop is the blueprint for real adapters, which sleep instead.
 struct FakeAdapter<'r> {
     registry: &'r mut FakeRegistry,
-    start: Instant,
     now: Instant,
+    /// When the node sent its last request, or began, if it has sent none.
+    last_request: Instant,
 }
 
 impl<'r> FakeAdapter<'r> {
     fn new(registry: &'r mut FakeRegistry) -> Self {
-        let start = Instant::now();
+        let now = Instant::now();
 
         Self {
             registry,
-            start,
-            now: start,
+            now,
+            last_request: now,
         }
     }
 
     fn run(mut self, mut registration: Registration) {
         loop {
             match registration.next_request(self.now) {
-                NextRequest::Now(request) => match self.registry.answers(self.second(), &request) {
-                    Some(status) => registration.answered(status, self.now),
-                    None => registration.unanswered(self.now),
-                },
+                NextRequest::Now(request) => {
+                    let waited = self.now - self.last_request;
+                    self.last_request = self.now;
+
+                    match self.registry.answers(waited, &request) {
+                        Some(status) => registration.answered(status, self.now),
+                        None => registration.unanswered(self.now),
+                    }
+                }
                 NextRequest::Later(wait) => self.now += wait,
                 NextRequest::Never => return,
             }
         }
-    }
-
-    fn second(&self) -> u64 {
-        (self.now - self.start).as_secs()
     }
 }
 
@@ -150,7 +159,7 @@ fn a_node_is_registered_at_the_registry() {
 
     assert_eq!(
         registry.transcript(),
-        Transcript::of([format!("0s POST node:{NODE_ID} -> 201")])
+        Transcript::of([format!("POST node:{NODE_ID} -> 201")])
     );
 }
 
@@ -163,9 +172,9 @@ fn a_node_is_registered_once_the_registry_is_up() {
     assert_eq!(
         registry.transcript(),
         Transcript::of([
-            format!("0s POST node:{NODE_ID} -> no answer"),
-            format!("1s POST node:{NODE_ID} -> no answer"),
-            format!("2s POST node:{NODE_ID} -> 201"),
+            format!("POST node:{NODE_ID} -> no answer"),
+            format!("after 1s: POST node:{NODE_ID} -> no answer"),
+            format!("after 1s: POST node:{NODE_ID} -> 201"),
         ])
     );
 }
@@ -179,9 +188,9 @@ fn a_node_is_registered_once_the_registry_is_ready() {
     assert_eq!(
         registry.transcript(),
         Transcript::of([
-            format!("0s POST node:{NODE_ID} -> 503"),
-            format!("1s POST node:{NODE_ID} -> 503"),
-            format!("2s POST node:{NODE_ID} -> 201"),
+            format!("POST node:{NODE_ID} -> 503"),
+            format!("after 1s: POST node:{NODE_ID} -> 503"),
+            format!("after 1s: POST node:{NODE_ID} -> 201"),
         ])
     );
 }
@@ -200,7 +209,7 @@ fn a_node_does_not_register_again_after_a_4xx() {
 
         assert_eq!(
             registry.transcript(),
-            Transcript::of([format!("0s POST node:{NODE_ID} -> {status}")]),
+            Transcript::of([format!("POST node:{NODE_ID} -> {status}")]),
             "after a {status}, a node does not register again"
         );
     }
