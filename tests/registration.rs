@@ -10,48 +10,48 @@ use nmoose::{Endpoint, Host, Node, Port, TaiTime};
 
 const NODE_ID: &str = "5cc590a5-c2ae-4afa-8e7b-9d5479af7471";
 
+/// A registry that answers what a scenario gives it, one answer for each
+/// request, and nothing else. It does not know how a registry behaves: a
+/// request that the scenario gave no answer to fails the scenario.
 struct FakeRegistry {
-    first_answers: VecDeque<Option<u16>>,
+    answers: VecDeque<Option<u16>>,
     transcript: Vec<String>,
 }
 
 impl FakeRegistry {
-    fn up() -> Self {
-        Self::answering_first([])
-    }
-
-    fn down_for_requests(requests: usize) -> Self {
-        Self::answering_first(vec![None; requests])
-    }
-
-    fn not_ready_for_requests(requests: usize) -> Self {
-        Self::answering_first(vec![Some(503); requests])
-    }
-
-    fn answering_first(answers: impl IntoIterator<Item = Option<u16>>) -> Self {
+    /// A registry that gives these `answers`, in this order. An answer is an
+    /// HTTP status code, or `None` for a request that is not answered.
+    fn answering(answers: impl IntoIterator<Item = Option<u16>>) -> Self {
         Self {
-            first_answers: answers.into_iter().collect(),
+            answers: answers.into_iter().collect(),
             transcript: Vec::new(),
         }
     }
 
     /// Answers a `request` that the node sent after it had waited for `waited`.
     fn answers(&mut self, waited: Duration, request: &registration::Request) -> Option<u16> {
-        let status = self.first_answers.pop_front().unwrap_or(Some(201));
-        let answer = status.map_or("no answer".to_string(), |status| status.to_string());
         let after = if waited.is_zero() {
             String::new()
         } else {
             format!("after {waited:?}: ")
         };
-
         let body: Value = serde_json::from_str(request.body()).unwrap();
-        self.transcript.push(format!(
-            "{after}{} {}:{} -> {answer}",
+        let asked = format!(
+            "{after}{} {}:{}",
             method(request),
             body["type"].as_str().unwrap(),
             body["data"]["id"].as_str().unwrap(),
-        ));
+        );
+
+        let Some(status) = self.answers.pop_front() else {
+            panic!(
+                "unexpected request: {asked}\n\
+                 the scenario gave the registry no answer to it, after:{:?}",
+                self.transcript()
+            );
+        };
+        let answer = status.map_or("no answer".to_string(), |status| status.to_string());
+        self.transcript.push(format!("{asked} -> {answer}"));
 
         status
     }
@@ -153,7 +153,9 @@ fn a_node_registers_at(registry: &mut FakeRegistry) {
 
 #[test]
 fn a_node_is_registered_at_the_registry() {
-    let mut registry = FakeRegistry::up();
+    // A registry that is up and ready answers 201 to the first request,
+    // so the node is registered at once.
+    let mut registry = FakeRegistry::answering([Some(201)]);
 
     a_node_registers_at(&mut registry);
 
@@ -165,7 +167,8 @@ fn a_node_is_registered_at_the_registry() {
 
 #[test]
 fn a_node_is_registered_once_the_registry_is_up() {
-    let mut registry = FakeRegistry::down_for_requests(2);
+    // A registry that is down for two requests, then up and ready.
+    let mut registry = FakeRegistry::answering([None, None, Some(201)]);
 
     a_node_registers_at(&mut registry);
 
@@ -181,7 +184,8 @@ fn a_node_is_registered_once_the_registry_is_up() {
 
 #[test]
 fn a_node_is_registered_once_the_registry_is_ready() {
-    let mut registry = FakeRegistry::not_ready_for_requests(2);
+    // A registry that is up but not ready for two requests, then up and ready.
+    let mut registry = FakeRegistry::answering([Some(503), Some(503), Some(201)]);
 
     a_node_registers_at(&mut registry);
 
@@ -203,7 +207,7 @@ fn a_node_does_not_register_again_after_a_4xx() {
     // documented 409: once its behaviour diverges, this test asks again.
     // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration
     for status in 400..=499 {
-        let mut registry = FakeRegistry::answering_first([Some(status)]);
+        let mut registry = FakeRegistry::answering([Some(status)]);
 
         a_node_registers_at(&mut registry);
 
@@ -213,4 +217,14 @@ fn a_node_does_not_register_again_after_a_4xx() {
             "after a {status}, a node does not register again"
         );
     }
+}
+
+#[test]
+#[should_panic(expected = "unexpected request: after 1s: POST node:")]
+fn a_scenario_fails_at_an_unexpected_request() {
+    // A 503 makes the node register again after a pause, and the scenario does
+    // not say what the registry answers then.
+    let mut registry = FakeRegistry::answering([Some(503)]);
+
+    a_node_registers_at(&mut registry);
 }
