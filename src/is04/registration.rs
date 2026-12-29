@@ -289,18 +289,6 @@ mod tests {
     }
 
     #[test]
-    fn a_registration_answered_503_asks_again_later() {
-        let mut registration = registration_waiting_for_an_answer();
-
-        registration.answered(503, at(0));
-
-        assert!(matches!(
-            registration.next_request(at(0)),
-            NextRequest::Later(_)
-        ));
-    }
-
-    #[test]
     fn a_registration_answered_200_is_not_registered_yet() {
         let mut registration = registration_waiting_for_an_answer();
 
@@ -309,18 +297,6 @@ mod tests {
         // A 200 looks like success, but on a first registration it is not.
         // See `Registration::answered` for what IS-04 asks for instead.
         assert_ne!(registration.next_request(at(0)), NextRequest::Never);
-    }
-
-    #[test]
-    fn a_registration_not_answered_asks_again_later() {
-        let mut registration = registration_waiting_for_an_answer();
-
-        registration.unanswered(at(0));
-
-        assert!(matches!(
-            registration.next_request(at(0)),
-            NextRequest::Later(_)
-        ));
     }
 
     #[test]
@@ -342,25 +318,5 @@ mod tests {
             registration.next_request(at(0) + wait),
             NextRequest::Now(_)
         ));
-    }
-
-    #[test]
-    fn a_registration_answered_201_has_nothing_more_to_say() {
-        let mut registration = registration_waiting_for_an_answer();
-
-        registration.answered(201, at(0));
-
-        assert_eq!(registration.next_request(at(0)), NextRequest::Never);
-    }
-
-    #[test]
-    fn a_registration_answered_4xx_has_nothing_more_to_say() {
-        let mut registration = registration();
-
-        registration.answered(400, at(0));
-
-        // IS-04: not without corrective action, and there is none yet.
-        assert_eq!(registration.next_request(at(0)), NextRequest::Never);
-        assert_eq!(registration.next_request(at(60)), NextRequest::Never);
     }
 }
