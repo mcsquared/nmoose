@@ -63,29 +63,9 @@ use crate::node::Node;
 pub struct Registration {
     node: Value,
     registry: Endpoint,
-    phase: Phase,
-}
-
-/// Where the registration is in its conversation with the registry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
-    /// Nothing has been sent yet. The first request is due at once.
-    New,
-    /// The last request did not register the node. The next one is due at `due`.
-    Retrying { due: Instant },
-    /// The registry answered 201. No further request is due.
-    Registered,
-    /// The registry answered a 4xx. Of a 400, IS-04 says:
-    ///
-    /// > "The same request MUST NOT be re-attempted without corrective action
-    /// > being taken first."
-    /// >
-    /// > [Behaviour: Registration, Node Encounters HTTP 400 (Or Other Undocumented 4xx) On Registration](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration)
-    ///
-    /// There is no corrective action yet, so nothing follows. Every 4xx is
-    /// treated alike, the documented 409 included: unregistering at the other
-    /// API version, which it asks for, is not possible yet.
-    Refused,
+    /// When the node's next request is due. `None` once the registry accepted
+    /// the node, or refused it.
+    due: Option<Due>,
 }
 
 impl Registration {
@@ -112,7 +92,7 @@ impl Registration {
         Self {
             node: node.json(),
             registry,
-            phase: Phase::New,
+            due: Some(Due::AtOnce),
         }
     }
 
@@ -122,12 +102,13 @@ impl Registration {
     /// request is due at `now`. If not, it answers [`NextRequest::Later`] with how
     /// long to wait before asking again.
     pub fn next_request(&self, now: Instant) -> NextRequest {
-        match self.phase {
-            Phase::Retrying { due } if now < due => NextRequest::Later(due - now),
-            Phase::New | Phase::Retrying { .. } => {
-                NextRequest::Now(Request::register("node", &self.registry, &self.node))
-            }
-            Phase::Registered | Phase::Refused => NextRequest::Never,
+        let Some(due) = self.due else {
+            return NextRequest::Never;
+        };
+
+        match due.wait(now) {
+            Some(wait) => NextRequest::Later(wait),
+            None => NextRequest::Now(Request::register("node", &self.registry, &self.node)),
         }
     }
 
@@ -141,25 +122,51 @@ impl Registration {
     /// The registration does not check that the answer belongs to the request
     /// it handed out last.
     pub fn answered(&mut self, status: u16, now: Instant) {
-        self.phase = match status {
-            201 => Phase::Registered,
-            400..=499 => Phase::Refused,
+        self.due = match status {
+            // The registry accepted the node.
+            201 => None,
+            // The registry refused the node. Of a 400, IS-04 says:
+            //
+            // > "The same request MUST NOT be re-attempted without corrective action
+            // > being taken first."
+            // >
+            // > [Behaviour: Registration, Node Encounters HTTP 400 (Or Other Undocumented 4xx) On Registration](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration)
+            //
+            // There is no corrective action yet, so nothing follows. Every 4xx is
+            // treated alike, the documented 409 included: unregistering at the other
+            // API version, which it asks for, is not possible yet.
+            400..=499 => None,
             // This includes a 200, which on a first registration means a stale
             // record that IS-04 asks to DELETE. That is not implemented yet, so
             // the registration tries again.
             // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-200-on-first-registration
-            _ => Phase::Retrying {
-                due: now + Self::PAUSE,
-            },
+            _ => Some(Due::At(now + Self::PAUSE)),
         };
     }
 
     /// Tells the registration that the request on the wire was not answered, e.g.
     /// due to a timeout or an infrastructure error, as of `now`.
     pub fn unanswered(&mut self, now: Instant) {
-        self.phase = Phase::Retrying {
-            due: now + Self::PAUSE,
-        };
+        self.due = Some(Due::At(now + Self::PAUSE));
+    }
+}
+
+/// When a request is due.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Due {
+    /// As soon as an adapter asks for it.
+    AtOnce,
+    /// At this time, and not before.
+    At(Instant),
+}
+
+impl Due {
+    /// How long there is to wait at `now`, if it is not time yet.
+    fn wait(self, now: Instant) -> Option<Duration> {
+        match self {
+            Self::At(due) if now < due => Some(due - now),
+            Self::AtOnce | Self::At(_) => None,
+        }
     }
 }
 
