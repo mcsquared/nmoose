@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use axum::{
     Router,
     extract::State,
-    http::{HeaderMap, StatusCode, header::CONTENT_TYPE},
+    http::{HeaderMap, Method, StatusCode, header::CONTENT_TYPE},
 };
 use reqwest::Client;
 use tokio::net::TcpListener;
@@ -17,6 +17,7 @@ use super::{ReqwestRegistration, now};
 
 #[derive(Clone, Debug)]
 struct Arrived {
+    method: String,
     content_type: String,
     body: String,
 }
@@ -68,6 +69,7 @@ impl FakeRegistry {
 
 async fn answers(
     State(conversation): State<Shared>,
+    method: Method,
     headers: HeaderMap,
     body: String,
 ) -> StatusCode {
@@ -76,7 +78,11 @@ async fn answers(
         .map_or("<missing>", |value| value.to_str().unwrap())
         .to_string();
     let mut conversation = conversation.lock().unwrap();
-    conversation.received.push(Arrived { content_type, body });
+    conversation.received.push(Arrived {
+        method: method.to_string(),
+        content_type,
+        body,
+    });
 
     conversation
         .answers
@@ -136,6 +142,23 @@ async fn a_registry_request_arrives_with_the_content_type_the_registration_state
         .map(|arrived| arrived.content_type)
         .collect();
     assert_eq!(content_types, [stated.content_type()]);
+}
+
+#[tokio::test]
+async fn a_registry_request_without_a_body_arrives_without_a_content_type() {
+    // A 200 makes the registration send a DELETE, which has no body.
+    let registry = FakeRegistry::answering_first([200, 204]).await;
+    let registration = Registration::new(&any_node(), registry.endpoint());
+
+    adapter(registration).run().await;
+
+    let deletes: Vec<(String, String)> = registry
+        .received()
+        .into_iter()
+        .filter(|arrived| arrived.method == "DELETE")
+        .map(|arrived| (arrived.content_type, arrived.body))
+        .collect();
+    assert_eq!(deletes, [("<missing>".to_string(), String::new())]);
 }
 
 #[tokio::test(start_paused = true)]

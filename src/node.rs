@@ -63,6 +63,11 @@ impl Node {
         }
     }
 
+    /// Returns the node's id.
+    pub(crate) fn id(&self) -> NodeId {
+        self.id
+    }
+
     /// Renders the node's JSON resource to be consumed by the
     /// [`Registration`](crate::is04::registration::Registration) and
     /// [`NodeApi`](crate::is04::node_api::NodeApi).

@@ -23,6 +23,8 @@ Entries name the crate they concern, where it is not the `nmoose` core.
   and `interfaces`, which the node schema requires. They are always empty, a
   vendor cannot describe them yet
 - The node resource carries `version`, the TAI time at which the node was made
+- A registration that the registry answers with 200 deletes the previous
+  record of the node, and registers the node again
 
 ### Changed
 
@@ -42,6 +44,8 @@ Entries name the crate they concern, where it is not the `nmoose` core.
   `Registration::answered` and `Registration::unanswered` are removed
 - `Request::body` returns an `Option`, as a request may have no body. An
   adapter sends the content type with a body only
+- `Method` has a `Delete`. An adapter that matches a `Method` needs an arm
+  for it
 
 ## [0.0.1] - 2026-12-24
 

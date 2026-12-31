@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::endpoint::Endpoint;
-use crate::node::Node;
+use crate::node::{Node, NodeId};
 
 /// A node's registration. This is the node's side of the conversation with a
 /// registry. It knows what to send to the registry, and when.
@@ -59,7 +59,11 @@ use crate::node::Node;
 #[derive(Debug)]
 pub struct Registration {
     node: Value,
+    node_id: NodeId,
     registry: Endpoint,
+    /// Whether the registry holds a previous record of the node. If so, the
+    /// next request deletes it, and otherwise it registers the node.
+    previous_record: bool,
     /// When the node's next request is due. `None` once the registry accepted
     /// the node, or refused it.
     due: Option<Due>,
@@ -88,7 +92,9 @@ impl Registration {
     pub fn new(node: &Node, registry: Endpoint) -> Self {
         Self {
             node: node.json(),
+            node_id: node.id(),
             registry,
+            previous_record: false,
             due: Some(Due::AtOnce),
         }
     }
@@ -103,9 +109,15 @@ impl Registration {
             return NextRequest::Never;
         };
 
+        let request = if self.previous_record {
+            Request::unregister("nodes", &self.registry, self.node_id)
+        } else {
+            Request::register("node", &self.registry, &self.node)
+        };
+
         match due.wait(now) {
             Some(wait) => NextRequest::Later(wait),
-            None => NextRequest::Now(Request::register("node", &self.registry, &self.node)),
+            None => NextRequest::Now(request),
         }
     }
 
@@ -113,6 +125,37 @@ impl Registration {
     /// request follows.
     fn record_created(&mut self) {
         self.due = None;
+    }
+
+    /// The registry updated a record of the node that it held already. Of a
+    /// first registration, IS-04 says:
+    ///
+    /// > "If a Node receives a 200 (OK) code in this case, a previous record of
+    /// > the Node can be assumed to still exist within the network registry. In
+    /// > order to avoid the registry-held representation of the Node's resources
+    /// > from being out of sync with the Node's view, an HTTP DELETE SHOULD be
+    /// > performed in this situation to explicitly clear the registry of the Node
+    /// > and any sub-resources. A new Node registration after this point SHOULD
+    /// > result in the correct 201 (Created) response code."
+    /// >
+    /// > [Behaviour: Registration, Node Encounters HTTP 200 On First Registration](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-200-on-first-registration)
+    ///
+    /// Every registration is a first one yet, so the next request deletes the
+    /// record, at once.
+    ///
+    /// IS-04 does not say what follows if the new registration updates a record
+    /// again. The registration deletes again, at once: nothing ends this, and
+    /// nothing pauses it, as long as the registry updates and deletes in turn.
+    fn record_updated(&mut self) {
+        self.previous_record = true;
+        self.due = Some(Due::AtOnce);
+    }
+
+    /// The registry holds no record of the node. The next request registers
+    /// it, at once.
+    fn no_record(&mut self) {
+        self.previous_record = false;
+        self.due = Some(Due::AtOnce);
     }
 
     /// The registry refused a request. Of a 400, IS-04 says:
@@ -124,18 +167,14 @@ impl Registration {
     ///
     /// There is no corrective action yet, so no request follows. Every 4xx is
     /// treated alike, the documented 409 included: unregistering at the other
-    /// API version, which it asks for, is not possible yet.
+    /// API version, which it asks for, is not possible yet. A DELETE that is
+    /// refused is treated like a registration that is refused.
     fn refused(&mut self) {
         self.due = None;
     }
 
     /// The registry did not do what a request asked, or did not answer it, as
     /// of `now`. The same request is due again after a pause.
-    ///
-    /// This includes a 200, which on a first registration means a stale
-    /// record that IS-04 asks to DELETE. That is not implemented yet, so
-    /// the registration tries again.
-    /// See <https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-200-on-first-registration>
     fn failed(&mut self, now: Instant) {
         self.due = Some(Due::At(now + Self::PAUSE));
     }
@@ -199,6 +238,19 @@ impl Request {
         }
     }
 
+    /// Creates a request to a registry identified by `endpoint` that deletes the
+    /// resource `id` of kind `kinds`, with the resources below it.
+    fn unregister(kinds: &str, endpoint: &Endpoint, id: NodeId) -> Self {
+        Self {
+            // The Registration API's `DELETE /resource/{resourceType}/{resourceId}`:
+            // "Delete a registered resource". The `resourceType` is in the plural.
+            // See https://specs.amwa.tv/is-04/v1.3.3/APIs/RegistrationAPI/
+            method: Method::Delete,
+            url: endpoint.url_for(&format!("/x-nmos/registration/v1.3/resource/{kinds}/{id}")),
+            body: None,
+        }
+    }
+
     /// Returns the request's HTTP method.
     pub fn method(&self) -> Method {
         self.method
@@ -230,20 +282,28 @@ impl Request {
     ///
     /// Adapters pass every status as it is. The request reads it as the
     /// Registration API defines it, and the registration decides what follows. A
-    /// node whose record was created is registered. After a 4xx no request
-    /// follows, and after any other status the same request follows after a
-    /// pause.
+    /// node whose record was created is registered. A record that was updated
+    /// is a previous record of the node, which the registration deletes before
+    /// it registers the node again. After a 4xx no request follows, and after
+    /// any other status the same request follows after a pause.
     pub fn answered(self, status: u16, now: Instant, registration: &mut Registration) {
-        // The quote is from the Registration API's RAML.
+        // The quotes are from the Registration API's RAML.
         // See https://specs.amwa.tv/is-04/v1.3.3/APIs/RegistrationAPI/
-        match status {
+        match (self.method, status) {
             // "The expected response for a create operation performed for a
             // previously unregistered resource"
-            201 => registration.record_created(),
+            (Method::Post, 201) => registration.record_created(),
+            // "The expected response for an update operation on an existing
+            // registered resource"
+            (Method::Post, 200) => registration.record_updated(),
+            // "The expected response, indicating 'No Content' following the DELETE"
+            (Method::Delete, 204) => registration.no_record(),
+            // "Returned when the requested resource does not exist"
+            (Method::Delete, 404) => registration.no_record(),
             // The registry refused the request.
-            400..=499 => registration.refused(),
+            (Method::Post | Method::Delete, 400..=499) => registration.refused(),
             // The registry did not do what the request asked.
-            _ => registration.failed(now),
+            (Method::Post | Method::Delete, _) => registration.failed(now),
         }
     }
 
@@ -260,6 +320,8 @@ impl Request {
 pub enum Method {
     /// HTTP POST
     Post,
+    /// HTTP DELETE
+    Delete,
 }
 
 #[cfg(test)]
@@ -316,17 +378,6 @@ mod tests {
         let request = due(registration().next_request(at(0)));
 
         assert_eq!(request.content_type(), "application/json");
-    }
-
-    #[test]
-    fn a_registration_answered_200_is_not_registered_yet() {
-        let (mut registration, request) = registration_waiting_for_an_answer();
-
-        request.answered(200, at(0), &mut registration);
-
-        // A 200 looks like success, but on a first registration it is not.
-        // See `Request::answered` for what IS-04 asks for instead.
-        assert_ne!(registration.next_request(at(0)), NextRequest::Never);
     }
 
     #[test]

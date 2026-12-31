@@ -101,6 +101,7 @@ impl ReqwestRegistration {
 fn method(request: &registration::Request) -> reqwest::Method {
     match request.method() {
         registration::Method::Post => reqwest::Method::POST,
+        registration::Method::Delete => reqwest::Method::DELETE,
     }
 }
 
