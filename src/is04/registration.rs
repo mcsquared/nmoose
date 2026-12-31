@@ -109,13 +109,34 @@ impl Registration {
         }
     }
 
-    /// No request follows.
-    fn done(&mut self) {
+    /// The registry created a record of the node. The node is registered, and no
+    /// request follows.
+    fn record_created(&mut self) {
         self.due = None;
     }
 
-    /// The next request is due after a pause, counted from `now`.
-    fn try_again(&mut self, now: Instant) {
+    /// The registry refused a request. Of a 400, IS-04 says:
+    ///
+    /// > "The same request MUST NOT be re-attempted without corrective action
+    /// > being taken first."
+    /// >
+    /// > [Behaviour: Registration, Node Encounters HTTP 400 (Or Other Undocumented 4xx) On Registration](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration)
+    ///
+    /// There is no corrective action yet, so no request follows. Every 4xx is
+    /// treated alike, the documented 409 included: unregistering at the other
+    /// API version, which it asks for, is not possible yet.
+    fn refused(&mut self) {
+        self.due = None;
+    }
+
+    /// The registry did not do what a request asked, or did not answer it, as
+    /// of `now`. The same request is due again after a pause.
+    ///
+    /// This includes a 200, which on a first registration means a stale
+    /// record that IS-04 asks to DELETE. That is not implemented yet, so
+    /// the registration tries again.
+    /// See <https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-200-on-first-registration>
+    fn failed(&mut self, now: Instant) {
         self.due = Some(Due::At(now + Self::PAUSE));
     }
 }
@@ -205,39 +226,32 @@ impl Request {
 
     /// Tells the request that the registry answered it with the HTTP status code
     /// `status`, at `now`. The request tells `registration`, which handed it out,
-    /// what follows.
+    /// what the registry did.
     ///
-    /// Adapters pass every status as it is, and the request reads it. A 201
-    /// registers the node, a 4xx refuses it, and any other status makes the
-    /// registration try again after a pause.
+    /// Adapters pass every status as it is. The request reads it as the
+    /// Registration API defines it, and the registration decides what follows. A
+    /// node whose record was created is registered. After a 4xx no request
+    /// follows, and after any other status the same request follows after a
+    /// pause.
     pub fn answered(self, status: u16, now: Instant, registration: &mut Registration) {
+        // The quote is from the Registration API's RAML.
+        // See https://specs.amwa.tv/is-04/v1.3.3/APIs/RegistrationAPI/
         match status {
-            // The registry accepted the node.
-            201 => registration.done(),
-            // The registry refused the node. Of a 400, IS-04 says:
-            //
-            // > "The same request MUST NOT be re-attempted without corrective action
-            // > being taken first."
-            // >
-            // > [Behaviour: Registration, Node Encounters HTTP 400 (Or Other Undocumented 4xx) On Registration](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration)
-            //
-            // There is no corrective action yet, so nothing follows. Every 4xx is
-            // treated alike, the documented 409 included: unregistering at the other
-            // API version, which it asks for, is not possible yet.
-            400..=499 => registration.done(),
-            // This includes a 200, which on a first registration means a stale
-            // record that IS-04 asks to DELETE. That is not implemented yet, so
-            // the registration tries again.
-            // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-200-on-first-registration
-            _ => registration.try_again(now),
+            // "The expected response for a create operation performed for a
+            // previously unregistered resource"
+            201 => registration.record_created(),
+            // The registry refused the request.
+            400..=499 => registration.refused(),
+            // The registry did not do what the request asked.
+            _ => registration.failed(now),
         }
     }
 
     /// Tells the request that it was not answered, e.g. due to a timeout or an
     /// infrastructure error, as of `now`. The request tells `registration`, which
-    /// handed it out, to try again.
+    /// handed it out, that it failed.
     pub fn unanswered(self, now: Instant, registration: &mut Registration) {
-        registration.try_again(now);
+        registration.failed(now);
     }
 }
 
