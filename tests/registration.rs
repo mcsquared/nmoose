@@ -10,6 +10,9 @@ use nmoose::{Endpoint, Host, Node, Port, TaiTime};
 
 const NODE_ID: &str = "5cc590a5-c2ae-4afa-8e7b-9d5479af7471";
 
+/// Where the Registration API of the registry in a scenario is.
+const REGISTRATION_API: &str = "http://registry:8235/x-nmos/registration/v1.3";
+
 /// A registry that answers what a scenario gives it, one answer for each
 /// request, and nothing else. It does not know how a registry behaves: a
 /// request that the scenario gave no answer to fails the scenario.
@@ -35,13 +38,8 @@ impl FakeRegistry {
         } else {
             format!("after {waited:?}: ")
         };
-        let body: Value = serde_json::from_str(request.body().unwrap()).unwrap();
-        let asked = format!(
-            "{after}{} {}:{}",
-            method(request),
-            body["type"].as_str().unwrap(),
-            body["data"]["id"].as_str().unwrap(),
-        );
+        let resource = resource(request).map_or(String::new(), |resource| format!(" {resource}"));
+        let asked = format!("{after}{} {}{resource}", method(request), path(request));
 
         let Some(status) = self.answers.pop_front() else {
             panic!(
@@ -63,6 +61,8 @@ impl FakeRegistry {
 
 /// What a registry saw of a node: one line for each request and its answer.
 /// A line begins with how long the node waited before the request, if it did.
+/// It tells the method, the path below the Registration API, and the resource
+/// in the body, if the request has one.
 #[derive(PartialEq, Eq)]
 struct Transcript(Vec<String>);
 
@@ -86,6 +86,27 @@ impl fmt::Debug for Transcript {
 
         Ok(())
     }
+}
+
+/// The path of a `request` below the Registration API. A request to anywhere
+/// else fails the scenario.
+fn path(request: &registration::Request) -> &str {
+    request
+        .url()
+        .strip_prefix(REGISTRATION_API)
+        .unwrap_or_else(|| panic!("a request outside {REGISTRATION_API}: {}", request.url()))
+}
+
+/// The kind and the id of the resource in the body of a `request`, if it has
+/// a body.
+fn resource(request: &registration::Request) -> Option<String> {
+    let body: Value = serde_json::from_str(request.body()?).unwrap();
+
+    Some(format!(
+        "{}:{}",
+        body["type"].as_str().unwrap(),
+        body["data"]["id"].as_str().unwrap()
+    ))
 }
 
 fn method(request: &registration::Request) -> &'static str {
@@ -161,7 +182,7 @@ fn a_node_is_registered_at_the_registry() {
 
     assert_eq!(
         registry.transcript(),
-        Transcript::of([format!("POST node:{NODE_ID} -> 201")])
+        Transcript::of([format!("POST /resource node:{NODE_ID} -> 201")])
     );
 }
 
@@ -175,9 +196,9 @@ fn a_node_is_registered_once_the_registry_is_up() {
     assert_eq!(
         registry.transcript(),
         Transcript::of([
-            format!("POST node:{NODE_ID} -> no answer"),
-            format!("after 1s: POST node:{NODE_ID} -> no answer"),
-            format!("after 1s: POST node:{NODE_ID} -> 201"),
+            format!("POST /resource node:{NODE_ID} -> no answer"),
+            format!("after 1s: POST /resource node:{NODE_ID} -> no answer"),
+            format!("after 1s: POST /resource node:{NODE_ID} -> 201"),
         ])
     );
 }
@@ -192,9 +213,9 @@ fn a_node_is_registered_once_the_registry_is_ready() {
     assert_eq!(
         registry.transcript(),
         Transcript::of([
-            format!("POST node:{NODE_ID} -> 503"),
-            format!("after 1s: POST node:{NODE_ID} -> 503"),
-            format!("after 1s: POST node:{NODE_ID} -> 201"),
+            format!("POST /resource node:{NODE_ID} -> 503"),
+            format!("after 1s: POST /resource node:{NODE_ID} -> 503"),
+            format!("after 1s: POST /resource node:{NODE_ID} -> 201"),
         ])
     );
 }
@@ -213,14 +234,14 @@ fn a_node_does_not_register_again_after_a_4xx() {
 
         assert_eq!(
             registry.transcript(),
-            Transcript::of([format!("POST node:{NODE_ID} -> {status}")]),
+            Transcript::of([format!("POST /resource node:{NODE_ID} -> {status}")]),
             "after a {status}, a node does not register again"
         );
     }
 }
 
 #[test]
-#[should_panic(expected = "unexpected request: after 1s: POST node:")]
+#[should_panic(expected = "unexpected request: after 1s: POST /resource node:")]
 fn a_scenario_fails_at_an_unexpected_request() {
     // A 503 makes the node register again after a pause, and the scenario does
     // not say what the registry answers then.
