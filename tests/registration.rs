@@ -125,8 +125,8 @@ impl<'r> FakeAdapter<'r> {
                     self.last_request = self.now;
 
                     match self.registry.answers(waited, &request) {
-                        Some(status) => registration.answered(status, self.now),
-                        None => registration.unanswered(self.now),
+                        Some(status) => request.answered(status, self.now, &mut registration),
+                        None => request.unanswered(self.now, &mut registration),
                     }
                 }
                 NextRequest::Later(wait) => self.now += wait,

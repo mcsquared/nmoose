@@ -27,8 +27,8 @@
 //!             // An adapter would send the `Request` to the registry
 //!             // here using `Request::method`, `Request::url`, etc.
 //!             match answers.next().unwrap() {
-//!                 Some(status) => registration.answered(status, now),
-//!                 None => registration.unanswered(now),
+//!                 Some(status) => request.answered(status, now, &mut registration),
+//!                 None => request.unanswered(now, &mut registration),
 //!             }
 //!         }
 //!         // A real adapter would sleep for `wait`
@@ -52,13 +52,10 @@ use crate::node::Node;
 /// registry. It knows what to send to the registry, and when.
 ///
 /// Adapters call [`next_request`](Registration::next_request) in a loop, translate
-/// [`NextRequest`] into infrastructure side effects, and tell the registration what
-/// became of the request through [`answered`](Registration::answered) or
-/// [`unanswered`](Registration::unanswered) before they ask again. Adapters keep at most
+/// [`NextRequest`] into infrastructure side effects, and tell each [`Request`] what
+/// became of it through [`answered`](Request::answered) or
+/// [`unanswered`](Request::unanswered) before they ask again. Adapters keep at most
 /// one request on the wire.
-///
-/// All three methods take an [`Instant`] time point, which has to relate to the same
-/// monotonic clock.
 #[derive(Debug)]
 pub struct Registration {
     node: Value,
@@ -112,41 +109,13 @@ impl Registration {
         }
     }
 
-    /// Tells the registration that the registry answered the request on the wire
-    /// with the HTTP status code `status`, at `now`.
-    ///
-    /// Adapters pass every status as it is, and the registration evaluates it because
-    /// it knows what it asked. A 201 registers the node, a 4xx refuses it, and any
-    /// other status makes it try again after a pause.
-    ///
-    /// The registration does not check that the answer belongs to the request
-    /// it handed out last.
-    pub fn answered(&mut self, status: u16, now: Instant) {
-        self.due = match status {
-            // The registry accepted the node.
-            201 => None,
-            // The registry refused the node. Of a 400, IS-04 says:
-            //
-            // > "The same request MUST NOT be re-attempted without corrective action
-            // > being taken first."
-            // >
-            // > [Behaviour: Registration, Node Encounters HTTP 400 (Or Other Undocumented 4xx) On Registration](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration)
-            //
-            // There is no corrective action yet, so nothing follows. Every 4xx is
-            // treated alike, the documented 409 included: unregistering at the other
-            // API version, which it asks for, is not possible yet.
-            400..=499 => None,
-            // This includes a 200, which on a first registration means a stale
-            // record that IS-04 asks to DELETE. That is not implemented yet, so
-            // the registration tries again.
-            // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-200-on-first-registration
-            _ => Some(Due::At(now + Self::PAUSE)),
-        };
+    /// No request follows.
+    fn done(&mut self) {
+        self.due = None;
     }
 
-    /// Tells the registration that the request on the wire was not answered, e.g.
-    /// due to a timeout or an infrastructure error, as of `now`.
-    pub fn unanswered(&mut self, now: Instant) {
+    /// The next request is due after a pause, counted from `now`.
+    fn try_again(&mut self, now: Instant) {
         self.due = Some(Due::At(now + Self::PAUSE));
     }
 }
@@ -183,7 +152,8 @@ pub enum NextRequest {
 }
 
 /// A Request to a registry. Adapters send it as it is, by `method`, `url`, `body`,
-/// and `content_type`.
+/// and `content_type`, and tell it what came back through
+/// [`answered`](Request::answered) or [`unanswered`](Request::unanswered).
 #[derive(Debug, PartialEq, Eq)]
 #[must_use]
 pub struct Request {
@@ -230,6 +200,43 @@ impl Request {
     pub fn content_type(&self) -> &'static str {
         "application/json"
     }
+
+    /// Tells the request that the registry answered it with the HTTP status code
+    /// `status`, at `now`. The request tells `registration`, which handed it out,
+    /// what follows.
+    ///
+    /// Adapters pass every status as it is, and the request reads it. A 201
+    /// registers the node, a 4xx refuses it, and any other status makes the
+    /// registration try again after a pause.
+    pub fn answered(self, status: u16, now: Instant, registration: &mut Registration) {
+        match status {
+            // The registry accepted the node.
+            201 => registration.done(),
+            // The registry refused the node. Of a 400, IS-04 says:
+            //
+            // > "The same request MUST NOT be re-attempted without corrective action
+            // > being taken first."
+            // >
+            // > [Behaviour: Registration, Node Encounters HTTP 400 (Or Other Undocumented 4xx) On Registration](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration)
+            //
+            // There is no corrective action yet, so nothing follows. Every 4xx is
+            // treated alike, the documented 409 included: unregistering at the other
+            // API version, which it asks for, is not possible yet.
+            400..=499 => registration.done(),
+            // This includes a 200, which on a first registration means a stale
+            // record that IS-04 asks to DELETE. That is not implemented yet, so
+            // the registration tries again.
+            // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-200-on-first-registration
+            _ => registration.try_again(now),
+        }
+    }
+
+    /// Tells the request that it was not answered, e.g. due to a timeout or an
+    /// infrastructure error, as of `now`. The request tells `registration`, which
+    /// handed it out, to try again.
+    pub fn unanswered(self, now: Instant, registration: &mut Registration) {
+        registration.try_again(now);
+    }
 }
 
 /// The HTTP method of a [`Request`] to the registry.
@@ -265,12 +272,12 @@ mod tests {
         }
     }
 
-    /// A registration whose first request is on the wire.
-    fn registration_waiting_for_an_answer() -> Registration {
+    /// A registration whose first request is on the wire, along with that request.
+    fn registration_waiting_for_an_answer() -> (Registration, Request) {
         let registration = registration();
-        let _on_the_wire = due(registration.next_request(at(0)));
+        let on_the_wire = due(registration.next_request(at(0)));
 
-        registration
+        (registration, on_the_wire)
     }
 
     #[test]
@@ -297,20 +304,20 @@ mod tests {
 
     #[test]
     fn a_registration_answered_200_is_not_registered_yet() {
-        let mut registration = registration_waiting_for_an_answer();
+        let (mut registration, request) = registration_waiting_for_an_answer();
 
-        registration.answered(200, at(0));
+        request.answered(200, at(0), &mut registration);
 
         // A 200 looks like success, but on a first registration it is not.
-        // See `Registration::answered` for what IS-04 asks for instead.
+        // See `Request::answered` for what IS-04 asks for instead.
         assert_ne!(registration.next_request(at(0)), NextRequest::Never);
     }
 
     #[test]
     fn a_registration_asking_again_says_how_long_to_wait() {
-        let mut registration = registration_waiting_for_an_answer();
+        let (mut registration, request) = registration_waiting_for_an_answer();
 
-        registration.answered(503, at(0));
+        request.answered(503, at(0), &mut registration);
 
         let NextRequest::Later(wait) = registration.next_request(at(0)) else {
             panic!("the registration waits before it asks again");

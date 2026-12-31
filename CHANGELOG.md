@@ -36,6 +36,10 @@ Entries name the crate they concern, where it is not the `nmoose` core.
   number, such as `0x10` or `node.123`. A host name is kept in lowercase
 - An IPv6 host is given without brackets, as `std::net` takes it
 - A registration that the registry answers with a 4xx is not retried
+- An adapter tells the `Request` what came back, and no longer the
+  `Registration`: `Request::answered` and `Request::unanswered` take the
+  request by value and the registration that handed it out.
+  `Registration::answered` and `Registration::unanswered` are removed
 
 ## [0.0.1] - 2026-12-24
 

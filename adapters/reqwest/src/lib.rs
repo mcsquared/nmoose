@@ -2,8 +2,8 @@
 //!
 //! [`ReqwestRegistration::run`] asks the registration what to do next, sends each
 //! [`NextRequest::Now`] over HTTP, sleeps for each [`NextRequest::Later`], and returns on
-//! [`NextRequest::Never`]. It reports what came back, a status or no response, to the
-//! registration as it is. The registration decides what a status means and when to send
+//! [`NextRequest::Never`]. It tells each request what came back, a status or no response,
+//! as it is. The request decides what a status means, and the registration when to send
 //! again.
 //!
 //! # Examples
@@ -67,7 +67,7 @@ impl ReqwestRegistration {
                 NextRequest::Now(request) => match self.send(&request).await {
                     Ok(status) => {
                         log::info!("{} {} -> {status}", method(&request), request.url());
-                        self.registration.answered(status, now());
+                        request.answered(status, now(), &mut self.registration);
                     }
                     Err(error) => {
                         // The URL is in the line already, so reqwest need not repeat it.
@@ -77,7 +77,7 @@ impl ReqwestRegistration {
                             request.url(),
                             with_causes(&error.without_url())
                         );
-                        self.registration.unanswered(now());
+                        request.unanswered(now(), &mut self.registration);
                     }
                 },
                 NextRequest::Later(wait) => tokio::time::sleep(wait).await,
