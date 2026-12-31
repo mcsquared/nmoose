@@ -35,7 +35,7 @@ impl FakeRegistry {
         } else {
             format!("after {waited:?}: ")
         };
-        let body: Value = serde_json::from_str(request.body()).unwrap();
+        let body: Value = serde_json::from_str(request.body().unwrap()).unwrap();
         let asked = format!(
             "{after}{} {}:{}",
             method(request),

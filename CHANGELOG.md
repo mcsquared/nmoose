@@ -40,6 +40,8 @@ Entries name the crate they concern, where it is not the `nmoose` core.
   `Registration`: `Request::answered` and `Request::unanswered` take the
   request by value and the registration that handed it out.
   `Registration::answered` and `Registration::unanswered` are removed
+- `Request::body` returns an `Option`, as a request may have no body. An
+  adapter sends the content type with a body only
 
 ## [0.0.1] - 2026-12-24
 

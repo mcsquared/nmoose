@@ -119,7 +119,7 @@ async fn a_registry_request_from_the_registration_reaches_the_registry() {
         .into_iter()
         .map(|arrived| arrived.body)
         .collect();
-    assert_eq!(bodies, [stated.body()]);
+    assert_eq!(bodies, [stated.body().unwrap()]);
 }
 
 #[tokio::test]
@@ -151,5 +151,5 @@ async fn a_request_the_registration_repeats_is_sent_again() {
         .into_iter()
         .map(|arrived| arrived.body)
         .collect();
-    assert_eq!(bodies, [stated.body(), stated.body()]);
+    assert_eq!(bodies, [stated.body().unwrap(), stated.body().unwrap()]);
 }

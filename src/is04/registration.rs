@@ -159,7 +159,7 @@ pub enum NextRequest {
 pub struct Request {
     method: Method,
     url: String,
-    body: String,
+    body: Option<String>,
 }
 
 impl Request {
@@ -174,7 +174,7 @@ impl Request {
             // and https://specs.amwa.tv/is-04/v1.3.3/schemas/registrationapi-resource-post-request/
             method: Method::Post,
             url: endpoint.url_for("/x-nmos/registration/v1.3/resource"),
-            body: json!({ "type": kind, "data": resource }).to_string(),
+            body: Some(json!({ "type": kind, "data": resource }).to_string()),
         }
     }
 
@@ -189,13 +189,15 @@ impl Request {
         &self.url
     }
 
-    /// Returns the request's body, a JSON document that adapters send unchanged.
-    pub fn body(&self) -> &str {
-        &self.body
+    /// Returns the request's body, a JSON document that adapters send unchanged,
+    /// or `None` for a request that has no body.
+    pub fn body(&self) -> Option<&str> {
+        self.body.as_deref()
     }
 
-    /// Returns the request's content type, for the `Content-Type` header. The
-    /// Registration API's RAML declares `mediaType: application/json`, see
+    /// Returns the content type of the request's body, for the `Content-Type`
+    /// header. Adapters send it with a body only. The Registration API's RAML
+    /// declares `mediaType: application/json`, see
     /// <https://specs.amwa.tv/is-04/v1.3.3/APIs/RegistrationAPI/>.
     pub fn content_type(&self) -> &'static str {
         "application/json"
@@ -290,7 +292,7 @@ mod tests {
             "http://registry:8235/x-nmos/registration/v1.3/resource"
         );
 
-        let body: Value = serde_json::from_str(request.body()).unwrap();
+        let body: Value = serde_json::from_str(request.body().unwrap()).unwrap();
         assert_eq!(body["type"], "node");
         assert_eq!(body["data"]["id"], NODE_ID);
     }

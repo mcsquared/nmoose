@@ -87,13 +87,14 @@ impl ReqwestRegistration {
     }
 
     async fn send(&self, request: &registration::Request) -> Result<u16, reqwest::Error> {
-        self.client
-            .request(method(request), request.url())
-            .header(reqwest::header::CONTENT_TYPE, request.content_type())
-            .body(request.body().to_string())
-            .send()
-            .await
-            .map(|answer| answer.status().as_u16())
+        let mut builder = self.client.request(method(request), request.url());
+        if let Some(body) = request.body() {
+            builder = builder
+                .header(reqwest::header::CONTENT_TYPE, request.content_type())
+                .body(body.to_string());
+        }
+
+        builder.send().await.map(|answer| answer.status().as_u16())
     }
 }
 
