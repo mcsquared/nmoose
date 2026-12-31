@@ -33,6 +33,11 @@ const EXIT_CODE_OF_A_TIMEOUT: i32 = 124;
 
 const ACCEPTANCE_TESTS: &[AcceptanceTest] = &[
     AcceptanceTest::passing("IS-04-01", "test_04"),
+    AcceptanceTest::pending(
+        "IS-04-01",
+        "test_05",
+        "Not enough heartbeats were made in the time period",
+    ),
     AcceptanceTest::passing("IS-04-01", "test_20"),
     AcceptanceTest::passing("IS-04-01", "test_21"),
     AcceptanceTest::passing("IS-04-01", "auto_node_4"),
