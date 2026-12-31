@@ -222,23 +222,19 @@ fn a_node_is_registered_once_the_registry_is_ready() {
 }
 
 #[test]
-fn a_node_does_not_register_again_after_a_4xx() {
-    // IS-04 on a 4xx: "The same request MUST NOT be re-attempted without
+fn a_node_does_not_register_again_after_a_400() {
+    // IS-04 on a 400: "The same request MUST NOT be re-attempted without
     // corrective action being taken first." There is no corrective action yet,
-    // so the registration ends. Every 4xx is treated alike, including the
-    // documented 409: once its behaviour diverges, this test asks again.
+    // so the registration ends.
     // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration
-    for status in 400..=499 {
-        let mut registry = FakeRegistry::answering([Some(status)]);
+    let mut registry = FakeRegistry::answering([Some(400)]);
 
-        a_node_registers_at(&mut registry);
+    a_node_registers_at(&mut registry);
 
-        assert_eq!(
-            registry.transcript(),
-            Transcript::of([format!("POST /resource node:{NODE_ID} -> {status}")]),
-            "after a {status}, a node does not register again"
-        );
-    }
+    assert_eq!(
+        registry.transcript(),
+        Transcript::of([format!("POST /resource node:{NODE_ID} -> 400")])
+    );
 }
 
 #[test]
@@ -261,66 +257,6 @@ fn a_node_deletes_its_previous_record_before_it_registers() {
             format!("POST /resource node:{NODE_ID} -> 201"),
         ])
     );
-}
-
-#[test]
-fn a_node_registers_when_its_previous_record_is_gone_already() {
-    // A registry that held a record of the node at the POST, and no longer at
-    // the DELETE: it answers 404, "Returned when the requested resource does
-    // not exist".
-    // See https://specs.amwa.tv/is-04/v1.3.3/APIs/RegistrationAPI/
-    let mut registry = FakeRegistry::answering([Some(200), Some(404), Some(201)]);
-
-    a_node_registers_at(&mut registry);
-
-    assert_eq!(
-        registry.transcript(),
-        Transcript::of([
-            format!("POST /resource node:{NODE_ID} -> 200"),
-            format!("DELETE /resource/nodes/{NODE_ID} -> 404"),
-            format!("POST /resource node:{NODE_ID} -> 201"),
-        ])
-    );
-}
-
-#[test]
-fn a_node_deletes_its_previous_record_once_the_registry_is_ready() {
-    // A registry that holds a record of the node, and is not ready and then
-    // down when the node deletes it.
-    let mut registry = FakeRegistry::answering([Some(200), Some(503), None, Some(204), Some(201)]);
-
-    a_node_registers_at(&mut registry);
-
-    assert_eq!(
-        registry.transcript(),
-        Transcript::of([
-            format!("POST /resource node:{NODE_ID} -> 200"),
-            format!("DELETE /resource/nodes/{NODE_ID} -> 503"),
-            format!("after 1s: DELETE /resource/nodes/{NODE_ID} -> no answer"),
-            format!("after 1s: DELETE /resource/nodes/{NODE_ID} -> 204"),
-            format!("POST /resource node:{NODE_ID} -> 201"),
-        ])
-    );
-}
-
-#[test]
-fn a_node_does_not_register_after_a_refused_delete() {
-    // Every 4xx but the 404 is treated like a refused registration: there is
-    // no corrective action yet, so the registration ends.
-    for status in (400..=499).filter(|status| *status != 404) {
-        let mut registry = FakeRegistry::answering([Some(200), Some(status)]);
-
-        a_node_registers_at(&mut registry);
-
-        assert_eq!(
-            registry.transcript(),
-            Transcript::of([
-                format!("POST /resource node:{NODE_ID} -> 200"),
-                format!("DELETE /resource/nodes/{NODE_ID} -> {status}"),
-            ]),
-            "after a {status} to its DELETE, a node does not register"
-        );
-    }
 }
 
 #[test]

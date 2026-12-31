@@ -358,6 +358,26 @@ mod tests {
         (registration, on_the_wire)
     }
 
+    /// A registration whose first request was answered 200, along with the
+    /// DELETE of the previous record, which is on the wire.
+    fn registration_deleting_its_previous_record() -> (Registration, Request) {
+        let (mut registration, post) = registration_waiting_for_an_answer();
+        post.answered(200, at(0), &mut registration);
+        let on_the_wire = due(registration.next_request(at(0)));
+
+        (registration, on_the_wire)
+    }
+
+    /// The request that is due once the `registration` has waited as long as
+    /// it asks to at `at(0)`.
+    fn due_after_the_wait(registration: &Registration) -> Request {
+        let NextRequest::Later(wait) = registration.next_request(at(0)) else {
+            panic!("the registration waits before its next request");
+        };
+
+        due(registration.next_request(at(0) + wait))
+    }
+
     #[test]
     fn a_registration_begins_by_registering_the_node() {
         let request = due(registration().next_request(at(0)));
@@ -382,9 +402,9 @@ mod tests {
 
     #[test]
     fn a_registration_asking_again_says_how_long_to_wait() {
-        let (mut registration, request) = registration_waiting_for_an_answer();
+        let (mut registration, post) = registration_waiting_for_an_answer();
 
-        request.answered(503, at(0), &mut registration);
+        post.answered(503, at(0), &mut registration);
 
         let NextRequest::Later(wait) = registration.next_request(at(0)) else {
             panic!("the registration waits before it asks again");
@@ -399,5 +419,94 @@ mod tests {
             registration.next_request(at(0) + wait),
             NextRequest::Now(_)
         ));
+    }
+
+    #[test]
+    fn a_registration_ends_when_the_registry_refuses_the_node() {
+        // Every 4xx is treated alike, the documented 409 included.
+        for status in 400..=499 {
+            let (mut registration, post) = registration_waiting_for_an_answer();
+
+            post.answered(status, at(0), &mut registration);
+
+            assert_eq!(
+                registration.next_request(at(0)),
+                NextRequest::Never,
+                "after a {status}, a registration sends nothing"
+            );
+        }
+    }
+
+    #[test]
+    fn a_registration_deletes_a_previous_record_of_the_node() {
+        let (mut registration, post) = registration_waiting_for_an_answer();
+
+        post.answered(200, at(0), &mut registration);
+
+        let next = due(registration.next_request(at(0)));
+        assert_eq!(next.method(), Method::Delete);
+        assert_eq!(
+            next.url(),
+            format!("http://registry:8235/x-nmos/registration/v1.3/resource/nodes/{NODE_ID}")
+        );
+        assert_eq!(next.body(), None);
+    }
+
+    #[test]
+    fn a_registration_registers_the_node_once_its_previous_record_is_deleted() {
+        let (mut registration, delete) = registration_deleting_its_previous_record();
+
+        delete.answered(204, at(0), &mut registration);
+
+        let next = due(registration.next_request(at(0)));
+        assert_eq!(next.method(), Method::Post);
+    }
+
+    #[test]
+    fn a_registration_registers_the_node_when_its_previous_record_is_gone_already() {
+        // The registry held a record of the node at the POST, and no longer
+        // at the DELETE.
+        let (mut registration, delete) = registration_deleting_its_previous_record();
+
+        delete.answered(404, at(0), &mut registration);
+
+        let next = due(registration.next_request(at(0)));
+        assert_eq!(next.method(), Method::Post);
+    }
+
+    #[test]
+    fn a_registration_deletes_again_after_a_delete_that_failed() {
+        let (mut registration, delete) = registration_deleting_its_previous_record();
+
+        delete.answered(503, at(0), &mut registration);
+
+        let next = due_after_the_wait(&registration);
+        assert_eq!(next.method(), Method::Delete);
+    }
+
+    #[test]
+    fn a_registration_deletes_again_after_a_delete_that_was_not_answered() {
+        let (mut registration, delete) = registration_deleting_its_previous_record();
+
+        delete.unanswered(at(0), &mut registration);
+
+        let next = due_after_the_wait(&registration);
+        assert_eq!(next.method(), Method::Delete);
+    }
+
+    #[test]
+    fn a_registration_ends_when_the_registry_refuses_the_delete() {
+        // Every 4xx but the 404, which says that the record is gone already.
+        for status in (400..=499).filter(|status| *status != 404) {
+            let (mut registration, delete) = registration_deleting_its_previous_record();
+
+            delete.answered(status, at(0), &mut registration);
+
+            assert_eq!(
+                registration.next_request(at(0)),
+                NextRequest::Never,
+                "after a {status} to its DELETE, a registration sends nothing"
+            );
+        }
     }
 }
