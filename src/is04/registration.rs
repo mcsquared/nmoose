@@ -109,11 +109,12 @@ impl Registration {
             return NextRequest::Never;
         };
 
-        let request = if self.previous_record {
-            Request::unregister("nodes", &self.registry, self.node_id)
+        let operation = if self.previous_record {
+            Operation::Unregister
         } else {
-            Request::register("node", &self.registry, &self.node)
+            Operation::Register
         };
+        let request = Request::new(operation, &self.registry, &self.node, self.node_id);
 
         match due.wait(now) {
             Some(wait) => NextRequest::Later(wait),
@@ -217,43 +218,25 @@ pub enum NextRequest {
 #[derive(Debug, PartialEq, Eq)]
 #[must_use]
 pub struct Request {
-    method: Method,
+    operation: Operation,
     url: String,
     body: Option<String>,
 }
 
 impl Request {
-    /// Creates a registration request for a `resource` of kind `kind` to a registry
-    /// identified by `endpoint`.
-    fn register(kind: &str, endpoint: &Endpoint, resource: &Value) -> Self {
+    /// Creates the request that performs `operation` on the `node` with the id
+    /// `id`, at the registry identified by `registry`.
+    fn new(operation: Operation, registry: &Endpoint, node: &Value, id: NodeId) -> Self {
         Self {
-            // The Registration API's `POST /resource`: "Create or update a registered resource",
-            // with a body of "type", the "Singular form of the resource type to be registered",
-            // and "data", the resource.
-            // See https://specs.amwa.tv/is-04/v1.3.3/APIs/RegistrationAPI/
-            // and https://specs.amwa.tv/is-04/v1.3.3/schemas/registrationapi-resource-post-request/
-            method: Method::Post,
-            url: endpoint.url_for("/x-nmos/registration/v1.3/resource"),
-            body: Some(json!({ "type": kind, "data": resource }).to_string()),
-        }
-    }
-
-    /// Creates a request to a registry identified by `endpoint` that deletes the
-    /// resource `id` of kind `kinds`, with the resources below it.
-    fn unregister(kinds: &str, endpoint: &Endpoint, id: NodeId) -> Self {
-        Self {
-            // The Registration API's `DELETE /resource/{resourceType}/{resourceId}`:
-            // "Delete a registered resource". The `resourceType` is in the plural.
-            // See https://specs.amwa.tv/is-04/v1.3.3/APIs/RegistrationAPI/
-            method: Method::Delete,
-            url: endpoint.url_for(&format!("/x-nmos/registration/v1.3/resource/{kinds}/{id}")),
-            body: None,
+            operation,
+            url: registry.url_for(&operation.path(id)),
+            body: operation.body(node),
         }
     }
 
     /// Returns the request's HTTP method.
     pub fn method(&self) -> Method {
-        self.method
+        self.operation.method()
     }
 
     /// Returns the request's URL. It is absolute, with the scheme, host and port of
@@ -287,31 +270,90 @@ impl Request {
     /// it registers the node again. After a 4xx no request follows, and after
     /// any other status the same request follows after a pause.
     pub fn answered(self, status: u16, now: Instant, registration: &mut Registration) {
-        // The quotes are from the Registration API's RAML.
-        // See https://specs.amwa.tv/is-04/v1.3.3/APIs/RegistrationAPI/
-        match (self.method, status) {
-            // "The expected response for a create operation performed for a
-            // previously unregistered resource"
-            (Method::Post, 201) => registration.record_created(),
-            // "The expected response for an update operation on an existing
-            // registered resource"
-            (Method::Post, 200) => registration.record_updated(),
-            // "The expected response, indicating 'No Content' following the DELETE"
-            (Method::Delete, 204) => registration.no_record(),
-            // "Returned when the requested resource does not exist"
-            (Method::Delete, 404) => registration.no_record(),
-            // The registry refused the request.
-            (Method::Post | Method::Delete, 400..=499) => registration.refused(),
-            // The registry did not do what the request asked.
-            (Method::Post | Method::Delete, _) => registration.failed(now),
-        }
+        self.operation.answered(status, now, registration);
     }
 
     /// Tells the request that it was not answered, e.g. due to a timeout or an
     /// infrastructure error, as of `now`. The request tells `registration`, which
     /// handed it out, that it failed.
     pub fn unanswered(self, now: Instant, registration: &mut Registration) {
-        registration.failed(now);
+        self.operation.unanswered(now, registration);
+    }
+}
+
+/// An operation of the Registration API, as its RAML defines it: its HTTP
+/// method, its path, its body, and what its answers mean. The node is the only
+/// resource so far, so every operation is one on the node.
+///
+/// See <https://specs.amwa.tv/is-04/v1.3.3/APIs/RegistrationAPI/>
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Operation {
+    /// `POST /resource`: "Create or update a registered resource"
+    Register,
+    /// `DELETE /resource/{resourceType}/{resourceId}`: "Delete a registered
+    /// resource", with the resources below it.
+    Unregister,
+}
+
+impl Operation {
+    /// Where the Registration API is at a registry, in the version that the
+    /// node speaks.
+    const API: &'static str = "/x-nmos/registration/v1.3";
+
+    fn method(self) -> Method {
+        match self {
+            Self::Register => Method::Post,
+            Self::Unregister => Method::Delete,
+        }
+    }
+
+    /// The path of this operation on the node with the id `id`.
+    fn path(self, id: NodeId) -> String {
+        match self {
+            Self::Register => format!("{}/resource", Self::API),
+            Self::Unregister => format!("{}/resource/nodes/{id}", Self::API),
+        }
+    }
+
+    /// The body of this operation on the `node`, a JSON document, or `None` if
+    /// it has no body.
+    fn body(self, node: &Value) -> Option<String> {
+        match self {
+            // A body of "type", the "Singular form of the resource type to be
+            // registered", and "data", the resource.
+            // See https://specs.amwa.tv/is-04/v1.3.3/schemas/registrationapi-resource-post-request/
+            Self::Register => Some(json!({ "type": "node", "data": node }).to_string()),
+            Self::Unregister => None,
+        }
+    }
+
+    /// Tells `registration` what the registry did about this operation, which
+    /// it answered with the HTTP status code `status`, at `now`.
+    fn answered(self, status: u16, now: Instant, registration: &mut Registration) {
+        // The quotes are from the Registration API's RAML.
+        match (self, status) {
+            // "The expected response for a create operation performed for a
+            // previously unregistered resource"
+            (Self::Register, 201) => registration.record_created(),
+            // "The expected response for an update operation on an existing
+            // registered resource"
+            (Self::Register, 200) => registration.record_updated(),
+            // "The expected response, indicating 'No Content' following the DELETE"
+            (Self::Unregister, 204) => registration.no_record(),
+            // "Returned when the requested resource does not exist"
+            (Self::Unregister, 404) => registration.no_record(),
+            // The registry refused the request.
+            (Self::Register | Self::Unregister, 400..=499) => registration.refused(),
+            // The registry did not do what the request asked.
+            (Self::Register | Self::Unregister, _) => registration.failed(now),
+        }
+    }
+
+    /// Tells `registration` that this operation was not answered, as of `now`.
+    fn unanswered(self, now: Instant, registration: &mut Registration) {
+        match self {
+            Self::Register | Self::Unregister => registration.failed(now),
+        }
     }
 }
 
