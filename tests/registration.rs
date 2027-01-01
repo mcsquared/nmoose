@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -8,27 +7,66 @@ use uuid::Uuid;
 use nmoose::is04::registration::{self, NextRequest, Registration};
 use nmoose::{Endpoint, Host, Node, Port, TaiTime};
 
+use Condition::{Down, NotReady, Ready};
+
 const NODE_ID: &str = "5cc590a5-c2ae-4afa-8e7b-9d5479af7471";
 
 /// Where the Registration API of the registry in a scenario is.
 const REGISTRATION_API: &str = "http://registry:8235/x-nmos/registration/v1.3";
 
-/// A registry that answers what a scenario gives it, one answer for each
-/// request, and nothing else. It does not know how a registry behaves: a
-/// request that the scenario gave no answer to fails the scenario.
+/// A registry as a node sees it, as far as the scenarios need one. It holds
+/// a record of one node at most, and answers from it, as the Registration API
+/// defines it. A second node that registers fails the scenario.
+/// A scenario says what the registry holds and how it is doing, and changes
+/// that between two runs of a node.
 struct FakeRegistry {
-    answers: VecDeque<Option<u16>>,
+    /// The id of the node it holds a record of, if it holds one.
+    record: Option<String>,
+    /// Whether it refuses a node that registers.
+    refuses_registrations: bool,
+    condition: Condition,
     transcript: Vec<String>,
 }
 
 impl FakeRegistry {
-    /// A registry that gives these `answers`, in this order. An answer is an
-    /// HTTP status code, or `None` for a request that is not answered.
-    fn answering(answers: impl IntoIterator<Item = Option<u16>>) -> Self {
+    /// A registry that holds a record of the node with the id `record`, if
+    /// there is one, that refuses a node that registers, if
+    /// `refuses_registrations` says so, and that is in this `condition`.
+    ///
+    /// A scenario that finds none of the shorter constructors fitting says
+    /// all of it here.
+    fn new(record: Option<&str>, refuses_registrations: bool, condition: Condition) -> Self {
         Self {
-            answers: answers.into_iter().collect(),
+            record: record.map(str::to_string),
+            refuses_registrations,
+            condition,
             transcript: Vec::new(),
         }
+    }
+
+    /// A registry in this `condition`, which holds no record and refuses no
+    /// node.
+    fn that_is(condition: Condition) -> Self {
+        Self::new(None, false, condition)
+    }
+
+    /// A registry that is up and ready, and holds a record of the node `id`.
+    fn holding(id: &str) -> Self {
+        Self::new(Some(id), false, Ready)
+    }
+
+    /// A registry that is up and ready, and refuses a node that registers. It
+    /// answers the POST with a 400, "Returned when the POST request is
+    /// incorrectly formatted, missing mandatory attributes or breaches another
+    /// condition which a Node is unlikely to be able to automatically correct."
+    /// The Registration API defines no 400 for another request.
+    fn refusing_registrations() -> Self {
+        Self::new(None, true, Ready)
+    }
+
+    /// From now on, the registry is in this `condition`. It keeps its record.
+    fn becomes(&mut self, condition: Condition) {
+        self.condition = condition;
     }
 
     /// Answers a `request` that the node sent after it had waited for `waited`.
@@ -38,24 +76,91 @@ impl FakeRegistry {
         } else {
             format!("after {waited:?}: ")
         };
-        let resource = resource(request).map_or(String::new(), |resource| format!(" {resource}"));
+        let resource =
+            resource(request).map_or(String::new(), |(kind, id)| format!(" {kind}:{id}"));
         let asked = format!("{after}{} {}{resource}", method(request), path(request));
 
-        let Some(status) = self.answers.pop_front() else {
-            panic!(
-                "unexpected request: {asked}\n\
-                 the scenario gave the registry no answer to it, after:{:?}",
-                self.transcript()
-            );
-        };
+        let condition = self.condition;
+        let status = condition.answer(|| self.performs(request));
         let answer = status.map_or("no answer".to_string(), |status| status.to_string());
         self.transcript.push(format!("{asked} -> {answer}"));
 
         status
     }
 
+    /// Performs what a `request` asks, and tells the status the Registration API
+    /// defines for it. A request that the registry does not know fails the
+    /// scenario.
+    ///
+    /// See <https://specs.amwa.tv/is-04/v1.3.3/APIs/RegistrationAPI/>
+    fn performs(&mut self, request: &registration::Request) -> u16 {
+        match (method(request), path(request)) {
+            ("POST", "/resource") => {
+                let (kind, id) = resource(request).expect("a POST to /resource has a body");
+                assert_eq!(kind, "node", "the node is the only resource so far");
+
+                if self.refuses_registrations {
+                    return 400;
+                }
+
+                // 201 for "a previously unregistered resource", 200 for "an
+                // existing registered resource".
+                match self.record.as_deref() {
+                    None => {
+                        self.record = Some(id);
+                        201
+                    }
+                    Some(held) if held == id => 200,
+                    Some(held) => panic!(
+                        "the registry holds a record of {held}, and cannot hold one of {id} too"
+                    ),
+                }
+            }
+            ("DELETE", path) if path.starts_with("/resource/nodes/") => {
+                let id = &path["/resource/nodes/".len()..];
+
+                // 204 "following the DELETE", 404 "when the requested
+                // resource does not exist".
+                if self.record.as_deref() == Some(id) {
+                    self.record = None;
+                    204
+                } else {
+                    404
+                }
+            }
+            (method, path) => panic!(
+                "a request the registry does not know: {method} {path}, after:{:?}",
+                self.transcript()
+            ),
+        }
+    }
+
     fn transcript(&self) -> Transcript {
         Transcript(self.transcript.clone())
+    }
+}
+
+/// How a registry is doing.
+#[derive(Clone, Copy)]
+enum Condition {
+    /// It is up, and does what a request asks.
+    Ready,
+    /// It is not reachable: a request gets no answer.
+    Down,
+    /// It is up, and answers every request with a 503.
+    NotReady,
+}
+
+impl Condition {
+    /// The answer to a request in this condition. Only a registry that is
+    /// ready performs the request, by calling `perform`, and answers with the
+    /// status it returns.
+    fn answer(self, perform: impl FnOnce() -> u16) -> Option<u16> {
+        match self {
+            Self::Ready => Some(perform()),
+            Self::Down => None,
+            Self::NotReady => Some(503),
+        }
     }
 }
 
@@ -99,13 +204,12 @@ fn path(request: &registration::Request) -> &str {
 
 /// The kind and the id of the resource in the body of a `request`, if it has
 /// a body.
-fn resource(request: &registration::Request) -> Option<String> {
+fn resource(request: &registration::Request) -> Option<(String, String)> {
     let body: Value = serde_json::from_str(request.body()?).unwrap();
 
-    Some(format!(
-        "{}:{}",
-        body["type"].as_str().unwrap(),
-        body["data"]["id"].as_str().unwrap()
+    Some((
+        body["type"].as_str().unwrap().to_string(),
+        body["data"]["id"].as_str().unwrap().to_string(),
     ))
 }
 
@@ -116,43 +220,47 @@ fn method(request: &registration::Request) -> &'static str {
     }
 }
 
-/// Carries a node's `Registration` to the fake registry, the way any adapter
-/// does, but on a virtual clock: when the registration asks to wait, the adapter
-/// advances `now` by that much instead of sleeping, so the test takes no time.
-///
-/// Its loop is the blueprint for real adapters, which sleep instead.
-struct FakeAdapter<'r> {
-    registry: &'r mut FakeRegistry,
+/// The adapter of the scenarios. It carries a node's `Registration` to a fake
+/// registry and tells it the time of a virtual clock. When the registration
+/// asks to wait, it advances that clock instead of sleeping, so a test takes
+/// no time. Unlike a real adapter, it runs only for as long as a scenario says.
+struct FakeAdapter {
+    registration: Registration,
     now: Instant,
     /// When the node sent its last request, or began, if it has sent none.
     last_request: Instant,
 }
 
-impl<'r> FakeAdapter<'r> {
-    fn new(registry: &'r mut FakeRegistry) -> Self {
+impl FakeAdapter {
+    fn new(registration: Registration) -> Self {
         let now = Instant::now();
 
         Self {
-            registry,
+            registration,
             now,
             last_request: now,
         }
     }
 
-    fn run(mut self, mut registration: Registration) {
-        loop {
-            match registration.next_request(self.now) {
+    /// Carries the registration to the `registry` for the next `duration` on
+    /// the virtual clock. A request that is due just when that time is over is
+    /// not sent: it is the first of the next run.
+    fn runs_for(&mut self, duration: Duration, registry: &mut FakeRegistry) {
+        let end = self.now + duration;
+
+        while self.now < end {
+            match self.registration.next_request(self.now) {
                 NextRequest::Now(request) => {
                     let waited = self.now - self.last_request;
                     self.last_request = self.now;
 
-                    match self.registry.answers(waited, &request) {
-                        Some(status) => request.answered(status, self.now, &mut registration),
-                        None => request.unanswered(self.now, &mut registration),
+                    match registry.answers(waited, &request) {
+                        Some(status) => request.answered(status, self.now, &mut self.registration),
+                        None => request.unanswered(self.now, &mut self.registration),
                     }
                 }
-                NextRequest::Later(wait) => self.now += wait,
-                NextRequest::Never => return,
+                NextRequest::Later(wait) => self.now = end.min(self.now + wait),
+                NextRequest::Never => self.now = end,
             }
         }
     }
@@ -162,24 +270,29 @@ fn endpoint(host: &str, port: u16) -> Endpoint {
     Endpoint::http(Host::new(host).unwrap(), Port::new(port).unwrap())
 }
 
-fn a_node_registers_at(registry: &mut FakeRegistry) {
+/// A node that is about to register at the registry of a scenario.
+fn a_node() -> FakeAdapter {
     let node = Node::new(
         Uuid::parse_str(NODE_ID).unwrap().into(),
         endpoint("node", 8080),
         TaiTime::new(0, 0).unwrap(),
     );
-    let registration = Registration::new(&node, endpoint("registry", 8235));
 
-    FakeAdapter::new(registry).run(registration);
+    FakeAdapter::new(Registration::new(&node, endpoint("registry", 8235)))
+}
+
+fn secs(seconds: u64) -> Duration {
+    Duration::from_secs(seconds)
 }
 
 #[test]
 fn a_node_is_registered_at_the_registry() {
     // A registry that is up and ready answers 201 to the first request,
     // so the node is registered at once.
-    let mut registry = FakeRegistry::answering([Some(201)]);
+    let mut registry = FakeRegistry::that_is(Ready);
+    let mut node = a_node();
 
-    a_node_registers_at(&mut registry);
+    node.runs_for(secs(3), &mut registry);
 
     assert_eq!(
         registry.transcript(),
@@ -189,10 +302,13 @@ fn a_node_is_registered_at_the_registry() {
 
 #[test]
 fn a_node_is_registered_once_the_registry_is_up() {
-    // A registry that is down for two requests, then up and ready.
-    let mut registry = FakeRegistry::answering([None, None, Some(201)]);
+    // A registry that is down for two seconds, then up and ready.
+    let mut registry = FakeRegistry::that_is(Down);
+    let mut node = a_node();
 
-    a_node_registers_at(&mut registry);
+    node.runs_for(secs(2), &mut registry);
+    registry.becomes(Ready);
+    node.runs_for(secs(3), &mut registry);
 
     assert_eq!(
         registry.transcript(),
@@ -206,10 +322,13 @@ fn a_node_is_registered_once_the_registry_is_up() {
 
 #[test]
 fn a_node_is_registered_once_the_registry_is_ready() {
-    // A registry that is up but not ready for two requests, then up and ready.
-    let mut registry = FakeRegistry::answering([Some(503), Some(503), Some(201)]);
+    // A registry that is up but not ready for two seconds, then up and ready.
+    let mut registry = FakeRegistry::that_is(NotReady);
+    let mut node = a_node();
 
-    a_node_registers_at(&mut registry);
+    node.runs_for(secs(2), &mut registry);
+    registry.becomes(Ready);
+    node.runs_for(secs(3), &mut registry);
 
     assert_eq!(
         registry.transcript(),
@@ -225,11 +344,12 @@ fn a_node_is_registered_once_the_registry_is_ready() {
 fn a_node_does_not_register_again_after_a_400() {
     // IS-04 on a 400: "The same request MUST NOT be re-attempted without
     // corrective action being taken first." There is no corrective action yet,
-    // so the registration ends.
+    // so the registration ends: within a minute, nothing follows.
     // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-400-or-other-undocumented-4xx-on-registration
-    let mut registry = FakeRegistry::answering([Some(400)]);
+    let mut registry = FakeRegistry::refusing_registrations();
+    let mut node = a_node();
 
-    a_node_registers_at(&mut registry);
+    node.runs_for(secs(60), &mut registry);
 
     assert_eq!(
         registry.transcript(),
@@ -245,9 +365,10 @@ fn a_node_deletes_its_previous_record_before_it_registers() {
     // of the Node and any sub-resources. A new Node registration after this
     // point SHOULD result in the correct `201` (Created) response code."
     // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-200-on-first-registration
-    let mut registry = FakeRegistry::answering([Some(200), Some(204), Some(201)]);
+    let mut registry = FakeRegistry::holding(NODE_ID);
+    let mut node = a_node();
 
-    a_node_registers_at(&mut registry);
+    node.runs_for(secs(3), &mut registry);
 
     assert_eq!(
         registry.transcript(),
@@ -257,14 +378,4 @@ fn a_node_deletes_its_previous_record_before_it_registers() {
             format!("POST /resource node:{NODE_ID} -> 201"),
         ])
     );
-}
-
-#[test]
-#[should_panic(expected = "unexpected request: after 1s: POST /resource node:")]
-fn a_scenario_fails_at_an_unexpected_request() {
-    // A 503 makes the node register again after a pause, and the scenario does
-    // not say what the registry answers then.
-    let mut registry = FakeRegistry::answering([Some(503)]);
-
-    a_node_registers_at(&mut registry);
 }
