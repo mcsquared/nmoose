@@ -128,6 +128,17 @@ impl FakeRegistry {
                     404
                 }
             }
+            ("POST", path) if path.starts_with("/health/nodes/") => {
+                let id = &path["/health/nodes/".len()..];
+
+                // 404 "when the requested Node does not exist or has been
+                // garbage collected".
+                if self.record.as_deref() == Some(id) {
+                    200
+                } else {
+                    404
+                }
+            }
             (method, path) => panic!(
                 "a request the registry does not know: {method} {path}, after:{:?}",
                 self.transcript()
@@ -398,6 +409,51 @@ fn a_node_deletes_its_previous_record_before_it_registers() {
             format!("POST /resource node:{NODE_ID} -> 200"),
             format!("DELETE /resource/nodes/{NODE_ID} -> 204"),
             format!("POST /resource node:{NODE_ID} -> 201"),
+        ])
+    );
+}
+
+#[test]
+fn a_node_keeps_itself_in_the_registry_with_heartbeats() {
+    // IS-04: "Nodes SHOULD perform a heartbeat every 5 seconds by default, by
+    // making HTTP POST requests to the `/health/nodes/{nodeId}` endpoint."
+    // The first one follows 5 seconds after the registration.
+    // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#heartbeating
+    let mut registry = FakeRegistry::that_is(Ready);
+    let mut node = a_node();
+
+    node.runs_for(secs(11), &mut registry);
+
+    assert_eq!(
+        registry.transcript(),
+        Transcript::of([
+            format!("POST /resource node:{NODE_ID} -> 201"),
+            format!("after 5s: POST /health/nodes/{NODE_ID} -> 200"),
+            format!("after 5s: POST /health/nodes/{NODE_ID} -> 200"),
+        ])
+    );
+}
+
+#[test]
+fn a_node_sends_its_next_heartbeat_on_time_after_one_that_failed() {
+    // A heartbeat that fails changes nothing yet: the node neither backs off
+    // nor tries again sooner.
+    let mut registry = FakeRegistry::that_is(Ready);
+    let mut node = a_node();
+
+    node.runs_for(secs(6), &mut registry);
+    registry.becomes(Down);
+    node.runs_for(secs(5), &mut registry);
+    registry.becomes(Ready);
+    node.runs_for(secs(5), &mut registry);
+
+    assert_eq!(
+        registry.transcript(),
+        Transcript::of([
+            format!("POST /resource node:{NODE_ID} -> 201"),
+            format!("after 5s: POST /health/nodes/{NODE_ID} -> 200"),
+            format!("after 5s: POST /health/nodes/{NODE_ID} -> no answer"),
+            format!("after 5s: POST /health/nodes/{NODE_ID} -> 200"),
         ])
     );
 }

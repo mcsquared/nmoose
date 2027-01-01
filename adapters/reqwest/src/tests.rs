@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex};
 use axum::{
     Router,
     extract::State,
-    http::{HeaderMap, Method, StatusCode, header::CONTENT_TYPE},
+    http::{
+        HeaderMap, HeaderName, Method, StatusCode,
+        header::{CONTENT_LENGTH, CONTENT_TYPE},
+    },
 };
 use reqwest::Client;
 use tokio::net::TcpListener;
@@ -20,6 +23,7 @@ use super::{ReqwestRegistration, now};
 struct Arrived {
     method: String,
     content_type: String,
+    content_length: String,
     body: String,
 }
 
@@ -83,14 +87,11 @@ async fn answers(
     headers: HeaderMap,
     body: String,
 ) -> StatusCode {
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .map_or("<missing>", |value| value.to_str().unwrap())
-        .to_string();
     let mut conversation = conversation.lock().unwrap();
     conversation.received.push(Arrived {
         method: method.to_string(),
-        content_type,
+        content_type: value_of(CONTENT_TYPE, &headers),
+        content_length: value_of(CONTENT_LENGTH, &headers),
         body,
     });
     conversation.count.send_replace(conversation.received.len());
@@ -100,6 +101,15 @@ async fn answers(
         .pop_front()
         .unwrap_or(StatusCode::CREATED)
 }
+
+fn value_of(header: HeaderName, headers: &HeaderMap) -> String {
+    headers
+        .get(header)
+        .map_or(MISSING, |value| value.to_str().unwrap())
+        .to_string()
+}
+
+const MISSING: &str = "<missing>";
 
 const LOCALHOST: &str = "127.0.0.1";
 
@@ -166,20 +176,33 @@ async fn a_registry_request_arrives_with_the_content_type_the_registration_state
 }
 
 #[tokio::test]
-async fn a_registry_request_without_a_body_arrives_without_a_content_type() {
+async fn a_delete_arrives_with_neither_a_content_type_nor_a_content_length() {
     // A 200 makes the registration send a DELETE, which has no body.
     let registry = FakeRegistry::answering_first([200, 204]).await;
     let registration = Registration::new(&any_node(), registry.endpoint());
 
     run_until_received(registration, &registry, 2).await;
 
-    let deletes: Vec<(String, String)> = registry
-        .received()
-        .into_iter()
-        .filter(|arrived| arrived.method == "DELETE")
-        .map(|arrived| (arrived.content_type, arrived.body))
-        .collect();
-    assert_eq!(deletes, [("<missing>".to_string(), String::new())]);
+    let delete = registry.received()[1].clone();
+    assert_eq!(delete.method, "DELETE");
+    assert_eq!(delete.content_type, MISSING);
+    assert_eq!(delete.content_length, MISSING);
+    assert_eq!(delete.body, "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_post_without_a_body_arrives_with_a_content_length_of_zero() {
+    // A 201 makes the registration send a heartbeat, a POST that has no body.
+    let registry = FakeRegistry::answering_first([201]).await;
+    let registration = Registration::new(&any_node(), registry.endpoint());
+
+    run_until_received(registration, &registry, 2).await;
+
+    let heartbeat = registry.received()[1].clone();
+    assert_eq!(heartbeat.method, "POST");
+    assert_eq!(heartbeat.content_type, MISSING);
+    assert_eq!(heartbeat.content_length, "0");
+    assert_eq!(heartbeat.body, "");
 }
 
 #[tokio::test(start_paused = true)]

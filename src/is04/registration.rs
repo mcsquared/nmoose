@@ -8,7 +8,7 @@
 //! What an adapter does with a [`Registration`], on a fake sequence of answers:
 //!
 //! ```
-//! # use std::time::Instant;
+//! # use std::time::{Duration, Instant};
 //! # use uuid::Uuid;
 //! # use nmoose::{Endpoint, Host, Node, NodeId, Port, TaiTime};
 //! use nmoose::is04::registration::{NextRequest, Registration};
@@ -19,9 +19,12 @@
 //! let registry = Endpoint::http(Host::new("registry")?, Port::new(8010)?);
 //! let mut registration = Registration::new(&node, registry);
 //! let mut now = Instant::now();
-//! let mut answers = [None, Some(503), Some(201)].into_iter();
+//! let mut answers = [None, Some(503), Some(201), Some(200)]
+//!     .into_iter()
+//!     .peekable();
 //!
-//! loop {
+//! // A real adapter loops for as long as the node runs
+//! while answers.peek().is_some() {
 //!     match registration.next_request(now) {
 //!         NextRequest::Now(request) => {
 //!             // An adapter would send the `Request` to the registry
@@ -37,7 +40,11 @@
 //!     }
 //! }
 //!
-//! assert_eq!(answers.next(), None);
+//! // The node is registered, and has sent its first heartbeat
+//! assert_eq!(
+//!     registration.next_request(now),
+//!     NextRequest::Later(Duration::from_secs(5))
+//! );
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
@@ -62,13 +69,13 @@ pub struct Registration {
     node_id: NodeId,
     registry: Endpoint,
     next: Operation,
-    /// When the node's next request is due. `None` once the registry accepted
-    /// the node, or refused it.
+    /// When the node's next request is due. `None` once the registry refused
+    /// the node.
     due: Option<Due>,
 }
 
 impl Registration {
-    /// How long to wait after a request that did not register the node.
+    /// How long to wait after a registration or a DELETE that failed.
     ///
     /// This is a fixed pause, where IS-04 asks for more:
     ///
@@ -84,6 +91,16 @@ impl Registration {
     /// Without discovery, there is no other registry to try than the one given.
     /// Exponential backoff is not implemented yet.
     const PAUSE: Duration = Duration::from_secs(1);
+
+    /// How long a registered node waits from one heartbeat to the next.
+    ///
+    /// > "Nodes SHOULD perform a heartbeat every 5 seconds by default, by making
+    /// > HTTP POST requests to the `/health/nodes/{nodeId}` endpoint."
+    /// >
+    /// > [Behaviour: Registration, Heartbeating](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#heartbeating)
+    ///
+    /// The interval is fixed, where IS-04 recommends one that a user can set.
+    const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 
     /// Creates a Registration of a [`Node`] at the registry at [`Endpoint`]. A new
     /// registration begins by registering the node, as soon as it is asked.
@@ -107,7 +124,7 @@ impl Registration {
             return NextRequest::Never;
         };
 
-        let request = Request::new(self.next, &self.registry, &self.node, self.node_id);
+        let request = Request::new(self.next, &self.registry, &self.node, self.node_id, now);
 
         match due.wait(now) {
             Some(wait) => NextRequest::Later(wait),
@@ -115,10 +132,10 @@ impl Registration {
         }
     }
 
-    /// The registry created a record of the node. The node is registered, and no
-    /// request follows.
-    fn record_created(&mut self) {
-        self.due = None;
+    /// The registry created a record of the node, on the request that was sent
+    /// at `sent`. The node is registered.
+    fn record_created(&mut self, sent: Instant) {
+        self.heartbeat_after(sent);
     }
 
     /// The registry updated a record of the node that it held already. Of a
@@ -152,6 +169,29 @@ impl Registration {
         self.due = Some(Due::AtOnce);
     }
 
+    /// The node sent a heartbeat at `sent`. Whatever came back, the next one
+    /// follows.
+    ///
+    /// IS-04 asks for more. Of a 404, it says:
+    ///
+    /// > "On encountering this code, a Node MUST re-register each of its
+    /// > resources with the Registration API in order."
+    /// >
+    /// > [Behaviour: Registration, Node Encounters HTTP 404 On Heartbeat](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-404-on-heartbeat)
+    ///
+    /// The node does not register again yet, nor does it back off after a 5xx
+    /// or unregister after a 409.
+    fn heartbeat_sent(&mut self, sent: Instant) {
+        self.heartbeat_after(sent);
+    }
+
+    /// The next heartbeat is due an interval after the request that was sent
+    /// at `sent`.
+    fn heartbeat_after(&mut self, sent: Instant) {
+        self.next = Operation::Heartbeat;
+        self.due = Some(Due::At(sent + Self::HEARTBEAT_INTERVAL));
+    }
+
     /// The registry refused a request. Of a 400, IS-04 says:
     ///
     /// > "The same request MUST NOT be re-attempted without corrective action
@@ -167,8 +207,9 @@ impl Registration {
         self.due = None;
     }
 
-    /// The registry did not do what a request asked, or did not answer it, as
-    /// of `now`. The same request is due again after a pause.
+    /// The registry did not do what a registration or a DELETE asked, or did
+    /// not answer it, as of `now`. The same request is due again after a pause.
+    /// A heartbeat that fails does not come here: the next one follows on time.
     fn failed(&mut self, now: Instant) {
         self.due = Some(Due::At(now + Self::PAUSE));
     }
@@ -201,7 +242,7 @@ pub enum NextRequest {
     Now(Request),
     /// How long to wait before asking [`Registration::next_request`] again.
     Later(Duration),
-    /// Nothing: the registry accepted the node, or refused it.
+    /// Nothing: the registry refused the node.
     Never,
 }
 
@@ -214,16 +255,25 @@ pub struct Request {
     operation: Operation,
     url: String,
     body: Option<String>,
+    /// When the registration handed the request out, for an adapter to send.
+    sent: Instant,
 }
 
 impl Request {
     /// Creates the request that performs `operation` on the `node` with the id
-    /// `id`, at the registry identified by `registry`.
-    fn new(operation: Operation, registry: &Endpoint, node: &Value, id: NodeId) -> Self {
+    /// `id`, at the registry identified by `registry`, and is sent at `sent`.
+    fn new(
+        operation: Operation,
+        registry: &Endpoint,
+        node: &Value,
+        id: NodeId,
+        sent: Instant,
+    ) -> Self {
         Self {
             operation,
             url: registry.url_for(&operation.path(id)),
             body: operation.body(node),
+            sent,
         }
     }
 
@@ -239,7 +289,16 @@ impl Request {
     }
 
     /// Returns the request's body, a JSON document that adapters send unchanged,
-    /// or `None` for a request that has no body.
+    /// or `None` for a request that has no body. Adapters set
+    /// `Content-Length: 0` on a POST that has no body:
+    ///
+    /// > "A user agent SHOULD send Content-Length in a request when the method
+    /// > defines a meaning for enclosed content and it is not sending
+    /// > Transfer-Encoding. For example, a user agent normally sends
+    /// > Content-Length in a POST request even when the value is 0 (indicating
+    /// > empty content)."
+    /// >
+    /// > [RFC 9110, 8.6. Content-Length](https://www.rfc-editor.org/rfc/rfc9110#section-8.6)
     pub fn body(&self) -> Option<&str> {
         self.body.as_deref()
     }
@@ -257,20 +316,17 @@ impl Request {
     /// what the registry did.
     ///
     /// Adapters pass every status as it is. The request reads it as the
-    /// Registration API defines it, and the registration decides what follows. A
-    /// node whose record was created is registered. A record that was updated
-    /// is a previous record of the node, which the registration deletes before
-    /// it registers the node again. After a 4xx no request follows, and after
-    /// any other status the same request follows after a pause.
+    /// Registration API defines it, and the registration decides what follows.
     pub fn answered(self, status: u16, now: Instant, registration: &mut Registration) {
-        self.operation.answered(status, now, registration);
+        self.operation
+            .answered(status, self.sent, now, registration);
     }
 
     /// Tells the request that it was not answered, e.g. due to a timeout or an
     /// infrastructure error, as of `now`. The request tells `registration`, which
     /// handed it out, that it failed.
     pub fn unanswered(self, now: Instant, registration: &mut Registration) {
-        self.operation.unanswered(now, registration);
+        self.operation.unanswered(self.sent, now, registration);
     }
 }
 
@@ -286,6 +342,8 @@ enum Operation {
     /// `DELETE /resource/{resourceType}/{resourceId}`: "Delete a registered
     /// resource", with the resources below it.
     Unregister,
+    /// `POST /health/nodes/{nodeId}`: "Update Node health"
+    Heartbeat,
 }
 
 impl Operation {
@@ -297,6 +355,7 @@ impl Operation {
         match self {
             Self::Register => Method::Post,
             Self::Unregister => Method::Delete,
+            Self::Heartbeat => Method::Post,
         }
     }
 
@@ -305,6 +364,7 @@ impl Operation {
         match self {
             Self::Register => format!("{}/resource", Self::API),
             Self::Unregister => format!("{}/resource/nodes/{id}", Self::API),
+            Self::Heartbeat => format!("{}/health/nodes/{id}", Self::API),
         }
     }
 
@@ -317,17 +377,19 @@ impl Operation {
             // See https://specs.amwa.tv/is-04/v1.3.3/schemas/registrationapi-resource-post-request/
             Self::Register => Some(json!({ "type": "node", "data": node }).to_string()),
             Self::Unregister => None,
+            Self::Heartbeat => None,
         }
     }
 
     /// Tells `registration` what the registry did about this operation, which
-    /// it answered with the HTTP status code `status`, at `now`.
-    fn answered(self, status: u16, now: Instant, registration: &mut Registration) {
+    /// was sent at `sent`, and which it answered with the HTTP status code
+    /// `status`, at `now`.
+    fn answered(self, status: u16, sent: Instant, now: Instant, registration: &mut Registration) {
         // The quotes are from the Registration API's RAML.
         match (self, status) {
             // "The expected response for a create operation performed for a
             // previously unregistered resource"
-            (Self::Register, 201) => registration.record_created(),
+            (Self::Register, 201) => registration.record_created(sent),
             // "The expected response for an update operation on an existing
             // registered resource"
             (Self::Register, 200) => registration.record_updated(),
@@ -339,13 +401,17 @@ impl Operation {
             (Self::Register | Self::Unregister, 400..=499) => registration.refused(),
             // The registry did not do what the request asked.
             (Self::Register | Self::Unregister, _) => registration.failed(now),
+            // Whatever the registry answers to a heartbeat, the next one follows.
+            (Self::Heartbeat, _) => registration.heartbeat_sent(sent),
         }
     }
 
-    /// Tells `registration` that this operation was not answered, as of `now`.
-    fn unanswered(self, now: Instant, registration: &mut Registration) {
+    /// Tells `registration` that this operation, which was sent at `sent`, was
+    /// not answered, as of `now`.
+    fn unanswered(self, sent: Instant, now: Instant, registration: &mut Registration) {
         match self {
             Self::Register | Self::Unregister => registration.failed(now),
+            Self::Heartbeat => registration.heartbeat_sent(sent),
         }
     }
 }
@@ -389,6 +455,24 @@ mod tests {
     fn registration_waiting_for_an_answer() -> (Registration, Request) {
         let registration = registration();
         let on_the_wire = due(registration.next_request(at(0)));
+
+        (registration, on_the_wire)
+    }
+
+    /// A registration that the registry accepted at `when`: it answered the
+    /// first request, sent at `at(0)`, with a 201.
+    fn registration_accepted_at(when: Instant) -> Registration {
+        let (mut registration, post) = registration_waiting_for_an_answer();
+        post.answered(201, when, &mut registration);
+
+        registration
+    }
+
+    /// A registration that the registry accepted at `at(0)`, along with its
+    /// first heartbeat, which was due at `at(5)` and is on the wire.
+    fn registration_sending_its_first_heartbeat() -> (Registration, Request) {
+        let registration = registration_accepted_at(at(0));
+        let on_the_wire = due(registration.next_request(at(5)));
 
         (registration, on_the_wire)
     }
@@ -541,6 +625,64 @@ mod tests {
                 registration.next_request(at(0)),
                 NextRequest::Never,
                 "after a {status} to its DELETE, a registration sends nothing"
+            );
+        }
+    }
+
+    #[test]
+    fn a_registration_sends_the_first_heartbeat_on_time_after_a_slow_answer() {
+        // The 5 seconds count from when the registration was sent, at `at(0)`,
+        // not from when it was answered.
+        let registration = registration_accepted_at(at(1));
+
+        assert_eq!(
+            registration.next_request(at(1)),
+            NextRequest::Later(Duration::from_secs(4))
+        );
+    }
+
+    #[test]
+    fn a_registration_sends_the_next_heartbeat_on_time_after_a_slow_answer() {
+        // The 5 seconds count from when a heartbeat was sent, not from when
+        // it was answered.
+        let (mut registration, heartbeat) = registration_sending_its_first_heartbeat();
+
+        heartbeat.answered(200, at(6), &mut registration);
+
+        assert_eq!(
+            registration.next_request(at(6)),
+            NextRequest::Later(Duration::from_secs(4))
+        );
+    }
+
+    #[test]
+    fn a_registration_sends_the_next_heartbeat_an_interval_after_one_it_sent_late() {
+        // An adapter that asks 3 seconds late for the first heartbeat, which
+        // was due at `at(5)`.
+        let mut registration = registration_accepted_at(at(0));
+        let heartbeat = due(registration.next_request(at(8)));
+
+        heartbeat.answered(200, at(8), &mut registration);
+
+        assert_eq!(
+            registration.next_request(at(8)),
+            NextRequest::Later(Duration::from_secs(5))
+        );
+    }
+
+    #[test]
+    fn a_registration_sends_the_next_heartbeat_on_time_whatever_the_registry_answers() {
+        // A heartbeat that fails changes nothing yet, the documented 404 and
+        // 409 included.
+        for status in 400..=599 {
+            let (mut registration, heartbeat) = registration_sending_its_first_heartbeat();
+
+            heartbeat.answered(status, at(5), &mut registration);
+
+            assert_eq!(
+                registration.next_request(at(5)),
+                NextRequest::Later(Duration::from_secs(5)),
+                "after a {status}, the next heartbeat follows on time"
             );
         }
     }

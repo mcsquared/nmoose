@@ -25,6 +25,9 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 - The node resource carries `version`, the TAI time at which the node was made
 - A registration that the registry answers with 200 deletes the previous
   record of the node, and registers the node again
+- A node that is registered sends a heartbeat every 5 seconds. It does not
+  register again after a 404 yet
+- `nmoose-reqwest`: a POST without a body says `Content-Length: 0`
 
 ### Changed
 
@@ -46,6 +49,12 @@ Entries name the crate they concern, where it is not the `nmoose` core.
   adapter sends the content type with a body only
 - `Method` has a `Delete`. An adapter that matches a `Method` needs an arm
   for it
+- A registration that the registry accepted no longer ends with
+  `NextRequest::Never`, as heartbeats follow
+- An adapter sets `Content-Length: 0` on a POST whose `Request::body` is
+  `None`
+- `nmoose-reqwest`: `ReqwestRegistration::run` no longer returns once the
+  node is registered
 
 ## [0.0.1] - 2026-12-24
 

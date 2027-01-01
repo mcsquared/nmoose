@@ -36,6 +36,7 @@
 use std::error::Error;
 
 use reqwest::Client;
+use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE};
 
 use nmoose::is04::registration::{self, NextRequest, Registration};
 
@@ -50,6 +51,16 @@ pub struct ReqwestRegistration {
 impl ReqwestRegistration {
     /// Creates a [`ReqwestRegistration`] with a user-supplied [`reqwest::Client`]. TLS, proxy and
     /// timeouts are configured on the [`Client`].
+    ///
+    /// The adapter waits for the answer to a request before it sends the next one. A heartbeat
+    /// is late when the answer to the request before it takes longer than the 5 seconds between
+    /// them, and without a timeout on the [`Client`], no heartbeat follows a request that is
+    /// never answered. IS-04 says:
+    ///
+    /// > "It is therefore advised that Nodes use the heartbeat interval to define their
+    /// > connection timeouts for `/health/nodes/{nodeId}` POST requests."
+    /// >
+    /// > [Behaviour: Registration, Node Encounters HTTP 500 (or other 5xx), Inability To Connect, Or A Timeout](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-500-or-other-5xx-inability-to-connect-or-a-timeout)
     pub fn new(client: Client, registration: Registration) -> Self {
         Self {
             client,
@@ -58,7 +69,8 @@ impl ReqwestRegistration {
     }
 
     /// Carries the registration to a registry, asking [`Registration::next_request`] in a loop.
-    /// It returns only when the registration returns [`NextRequest::Never`].
+    /// It returns only when the registration returns [`NextRequest::Never`], which a
+    /// registration that sends heartbeats does not.
     ///
     /// It is usually spawned next to the Node API server.
     pub async fn run(mut self) {
@@ -70,7 +82,6 @@ impl ReqwestRegistration {
                         request.answered(status, now(), &mut self.registration);
                     }
                     Err(error) => {
-                        // The URL is in the line already, so reqwest need not repeat it.
                         log::warn!(
                             "{} {} -> no answer: {}",
                             method(&request),
@@ -87,12 +98,15 @@ impl ReqwestRegistration {
     }
 
     async fn send(&self, request: &registration::Request) -> Result<u16, reqwest::Error> {
-        let mut builder = self.client.request(method(request), request.url());
-        if let Some(body) = request.body() {
-            builder = builder
-                .header(reqwest::header::CONTENT_TYPE, request.content_type())
-                .body(body.to_string());
-        }
+        let builder = self.client.request(method(request), request.url());
+        let builder = match (request.body(), request.method()) {
+            (Some(body), _) => builder
+                .header(CONTENT_TYPE, request.content_type())
+                .body(body.to_string()),
+            // reqwest leaves the length out where there is no body.
+            (None, registration::Method::Post) => builder.header(CONTENT_LENGTH, 0),
+            (None, registration::Method::Delete) => builder,
+        };
 
         builder.send().await.map(|answer| answer.status().as_u16())
     }
