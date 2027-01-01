@@ -229,9 +229,20 @@ struct FakeAdapter {
     now: Instant,
     /// When the node sent its last request, or began, if it has sent none.
     last_request: Instant,
+    /// How many requests the node has sent in a row without waiting.
+    sent_without_waiting: usize,
 }
 
 impl FakeAdapter {
+    /// The most requests that a node may send in a row without waiting. So
+    /// far, no scenario has more than three: a POST answered 200, the DELETE,
+    /// and the POST again.
+    ///
+    /// The virtual clock advances only while the node waits. A node that sends
+    /// without ever waiting would keep a scenario from ending, so one more
+    /// request than this fails the scenario.
+    const MOST_REQUESTS_WITHOUT_WAITING: usize = 10;
+
     fn new(registration: Registration) -> Self {
         let now = Instant::now();
 
@@ -239,6 +250,7 @@ impl FakeAdapter {
             registration,
             now,
             last_request: now,
+            sent_without_waiting: 0,
         }
     }
 
@@ -253,6 +265,16 @@ impl FakeAdapter {
                 NextRequest::Now(request) => {
                     let waited = self.now - self.last_request;
                     self.last_request = self.now;
+
+                    if !waited.is_zero() {
+                        self.sent_without_waiting = 0;
+                    }
+                    self.sent_without_waiting += 1;
+                    assert!(
+                        self.sent_without_waiting <= Self::MOST_REQUESTS_WITHOUT_WAITING,
+                        "the node sends one request after the other without waiting:{:?}",
+                        registry.transcript()
+                    );
 
                     match registry.answers(waited, &request) {
                         Some(status) => request.answered(status, self.now, &mut self.registration),
