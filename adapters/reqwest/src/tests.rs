@@ -8,6 +8,7 @@ use axum::{
 };
 use reqwest::Client;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use nmoose::is04::registration::{self, NextRequest, Registration};
@@ -22,9 +23,10 @@ struct Arrived {
     body: String,
 }
 
-#[derive(Default)]
 struct Conversation {
     received: Vec<Arrived>,
+    /// Tells how many requests were received, to whoever waits for them.
+    count: watch::Sender<usize>,
     answers: VecDeque<StatusCode>,
 }
 
@@ -43,6 +45,7 @@ impl FakeRegistry {
     async fn answering_first(statuses: impl IntoIterator<Item = u16>) -> Self {
         let conversation = Shared::new(Mutex::new(Conversation {
             received: Vec::new(),
+            count: watch::Sender::new(0),
             answers: statuses
                 .into_iter()
                 .map(|status| StatusCode::from_u16(status).unwrap())
@@ -65,6 +68,13 @@ impl FakeRegistry {
     fn received(&self) -> Vec<Arrived> {
         self.conversation.lock().unwrap().received.clone()
     }
+
+    /// Waits until the registry has received this many `requests`.
+    async fn receives(&self, requests: usize) {
+        let mut count = self.conversation.lock().unwrap().count.subscribe();
+
+        count.wait_for(|count| *count >= requests).await.unwrap();
+    }
 }
 
 async fn answers(
@@ -83,6 +93,7 @@ async fn answers(
         content_type,
         body,
     });
+    conversation.count.send_replace(conversation.received.len());
 
     conversation
         .answers
@@ -112,13 +123,23 @@ fn adapter(registration: Registration) -> ReqwestRegistration {
     ReqwestRegistration::new(Client::new(), registration)
 }
 
+/// Carries the `registration` to the `registry` until that has received this
+/// many `requests`. A test says how many it waits for, and does not rely on
+/// the adapter to return.
+async fn run_until_received(registration: Registration, registry: &FakeRegistry, requests: usize) {
+    tokio::select! {
+        () = adapter(registration).run() => {}
+        () = registry.receives(requests) => {}
+    }
+}
+
 #[tokio::test]
 async fn a_registry_request_from_the_registration_reaches_the_registry() {
     let registry = FakeRegistry::start().await;
     let registration = Registration::new(&any_node(), registry.endpoint());
     let stated = first_request_of(&registration);
 
-    adapter(registration).run().await;
+    run_until_received(registration, &registry, 1).await;
 
     let bodies: Vec<String> = registry
         .received()
@@ -134,7 +155,7 @@ async fn a_registry_request_arrives_with_the_content_type_the_registration_state
     let registration = Registration::new(&any_node(), registry.endpoint());
     let stated = first_request_of(&registration);
 
-    adapter(registration).run().await;
+    run_until_received(registration, &registry, 1).await;
 
     let content_types: Vec<String> = registry
         .received()
@@ -150,7 +171,7 @@ async fn a_registry_request_without_a_body_arrives_without_a_content_type() {
     let registry = FakeRegistry::answering_first([200, 204]).await;
     let registration = Registration::new(&any_node(), registry.endpoint());
 
-    adapter(registration).run().await;
+    run_until_received(registration, &registry, 2).await;
 
     let deletes: Vec<(String, String)> = registry
         .received()
@@ -167,7 +188,7 @@ async fn a_request_the_registration_repeats_is_sent_again() {
     let registration = Registration::new(&any_node(), registry.endpoint());
     let stated = first_request_of(&registration);
 
-    adapter(registration).run().await;
+    run_until_received(registration, &registry, 2).await;
 
     let bodies: Vec<String> = registry
         .received()
