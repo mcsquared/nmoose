@@ -61,9 +61,7 @@ pub struct Registration {
     node: Value,
     node_id: NodeId,
     registry: Endpoint,
-    /// Whether the registry holds a previous record of the node. If so, the
-    /// next request deletes it, and otherwise it registers the node.
-    previous_record: bool,
+    next: Operation,
     /// When the node's next request is due. `None` once the registry accepted
     /// the node, or refused it.
     due: Option<Due>,
@@ -94,7 +92,7 @@ impl Registration {
             node: node.json(),
             node_id: node.id(),
             registry,
-            previous_record: false,
+            next: Operation::Register,
             due: Some(Due::AtOnce),
         }
     }
@@ -109,12 +107,7 @@ impl Registration {
             return NextRequest::Never;
         };
 
-        let operation = if self.previous_record {
-            Operation::Unregister
-        } else {
-            Operation::Register
-        };
-        let request = Request::new(operation, &self.registry, &self.node, self.node_id);
+        let request = Request::new(self.next, &self.registry, &self.node, self.node_id);
 
         match due.wait(now) {
             Some(wait) => NextRequest::Later(wait),
@@ -148,14 +141,14 @@ impl Registration {
     /// again. The registration deletes again, at once: nothing ends this, and
     /// nothing pauses it, as long as the registry updates and deletes in turn.
     fn record_updated(&mut self) {
-        self.previous_record = true;
+        self.next = Operation::Unregister;
         self.due = Some(Due::AtOnce);
     }
 
     /// The registry holds no record of the node. The next request registers
     /// it, at once.
     fn no_record(&mut self) {
-        self.previous_record = false;
+        self.next = Operation::Register;
         self.due = Some(Due::AtOnce);
     }
 
