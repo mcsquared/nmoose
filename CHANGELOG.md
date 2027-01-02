@@ -31,6 +31,8 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 - A node that shuts down removes itself from the registry with a DELETE,
   which it attempts once. An adapter tells the registration with
   `Registration::shut_down`
+- `nmoose-reqwest`: `Shutdown` says when a node shuts down, and how long it
+  may take to end its conversation with the registry
 
 ### Changed
 
@@ -56,8 +58,10 @@ Entries name the crate they concern, where it is not the `nmoose` core.
   `NextRequest::Never`, as heartbeats follow
 - An adapter sets `Content-Length: 0` on a POST whose `Request::body` is
   `None`
-- `nmoose-reqwest`: `ReqwestRegistration::run` no longer returns once the
-  node is registered
+- `nmoose-reqwest`: `ReqwestRegistration::run` is now `run_until`, and takes
+  a `Shutdown`. It no longer returns once the node is registered, but once
+  the node has shut down. A node that never shuts down passes
+  `Shutdown::never()`
 
 ## [0.0.1] - 2026-12-24
 

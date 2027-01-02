@@ -29,7 +29,7 @@ use nmoose::is04::{
     registration::Registration,
 };
 use nmoose::{Endpoint, Host, Node, NodeId, Port, TaiTime};
-use nmoose_reqwest::ReqwestRegistration;
+use nmoose_reqwest::{ReqwestRegistration, Shutdown};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -57,16 +57,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A node's API
     let node_api = NodeApi::new(node);
 
-    // The node's registration carried by the ReqwestRegistration adapter
+    // The node's registration carried by the ReqwestRegistration adapter.
+    // On Ctrl-C, the node has 4 seconds to remove itself from the registry.
     let client = Client::builder().timeout(Duration::from_secs(2)).build()?;
     let registration_adapter = ReqwestRegistration::new(client, registration);
-    tokio::spawn(registration_adapter.run());
+    let shutdown = Shutdown::on(ctrl_c(), Duration::from_secs(4));
+    let registration_run = tokio::spawn(registration_adapter.run_until(shutdown));
 
-    // The node's API served by the axum adapter
+    // The node's API served by the axum adapter, until Ctrl-C
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
-    axum::serve(listener, nmoose_axum::router(node_api)).await?;
+    axum::serve(listener, nmoose_axum::router(node_api))
+        .with_graceful_shutdown(ctrl_c())
+        .await?;
+
+    // The node is removed from the registry, or its 4 seconds are over
+    registration_run.await?;
 
     Ok(())
+}
+
+async fn ctrl_c() {
+    tokio::signal::ctrl_c()
+        .await
+        .expect("Ctrl-C can be listened for");
 }
 ```
 
@@ -86,7 +99,7 @@ nmoose = { git = "https://github.com/mcsquared/nmoose" }
 nmoose-axum = { git = "https://github.com/mcsquared/nmoose" }
 nmoose-reqwest = { git = "https://github.com/mcsquared/nmoose" }
 reqwest = { version = "0.13", default-features = false }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 uuid = { version = "1", features = ["v4"] }
 ```
 
@@ -132,15 +145,15 @@ nmoose is a walking skeleton in the sense of Freeman and Pryce's *Growing
 Object-Oriented Software, Guided by Tests*: the smallest node that passes
 `test_04`, `test_05`, `test_20`, and `test_21` of AMWA's `nmos-testing`. The
 node registers itself with a registry, keeps asking until the registry accepts
-or refuses it, sends a heartbeat every 5 seconds once it is registered, and
-registers again when the registry has lost it. It serves `/self` on the Node
-API, which `nmos-testing` compares with what the node registered.
+or refuses it, sends a heartbeat every 5 seconds once it is registered,
+registers again when the registry has lost it, and removes itself from the
+registry when it shuts down. It serves `/self` on the Node API, which
+`nmos-testing` compares with what the node registered.
 The feature set is small, but the end-to-end harness around it will test every
 slice that follows.
 
 > nmoose is **work in progress**, not ready for production. A node does not
-> back off yet when the registry fails, and it does not remove itself from
-> the registry when it shuts down. Both are on the [Roadmap](#roadmap).
+> back off yet when the registry fails. That is on the [Roadmap](#roadmap).
 
 ## Roadmap
 
@@ -150,8 +163,8 @@ next ones under the
 [v0.1.0 milestone](https://github.com/mcsquared/nmoose/milestone/1), a node
 that a real registry accepts and keeps. Next are the mechanisms
 of IS-04 that a registry or a controller can observe: backoff instead of the
-fixed pause, HTTPS, shutdown, and the other resources in the order IS-04
-prescribes. DNS-SD discovery, IS-05, and C bindings follow.
+fixed pause, HTTPS, and the other resources in the order IS-04 prescribes.
+DNS-SD discovery, IS-05, and C bindings follow.
 
 Descriptive fields that no mechanism depends on are deferred until a test asks
 for them, or until an extension point lets vendors supply them. Until then,

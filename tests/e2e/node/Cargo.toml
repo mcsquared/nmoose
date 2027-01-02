@@ -14,5 +14,5 @@ nmoose = { path = "../../.." }
 nmoose-axum = { path = "../../../adapters/axum" }
 nmoose-reqwest = { path = "../../../adapters/reqwest" }
 reqwest = { version = "0.13", default-features = false }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 uuid = "1"
