@@ -76,28 +76,40 @@ impl ReqwestRegistration {
     pub async fn run(mut self) {
         loop {
             match self.registration.next_request(now()) {
-                NextRequest::Now(request) => match self.send(&request).await {
-                    Ok(status) => {
-                        log::info!("{} {} -> {status}", method(&request), request.url());
-                        request.answered(status, now(), &mut self.registration);
-                    }
-                    Err(error) => {
-                        log::warn!(
-                            "{} {} -> no answer: {}",
-                            method(&request),
-                            request.url(),
-                            with_causes(&error.without_url())
-                        );
-                        request.unanswered(now(), &mut self.registration);
-                    }
-                },
+                NextRequest::Now(request) => {
+                    let answer = self.send(&request).await;
+                    self.tell(request, answer);
+                }
                 NextRequest::Later(wait) => tokio::time::sleep(wait).await,
                 NextRequest::Never => return,
             }
         }
     }
 
-    async fn send(&self, request: &registration::Request) -> Result<u16, reqwest::Error> {
+    /// Tells the `request` what came back: a status, or no answer.
+    fn tell(&mut self, request: registration::Request, answer: Result<u16, reqwest::Error>) {
+        match answer {
+            Ok(status) => {
+                log::info!("{} {} -> {status}", method(&request), request.url());
+                request.answered(status, now(), &mut self.registration);
+            }
+            Err(error) => {
+                log::warn!(
+                    "{} {} -> no answer: {}",
+                    method(&request),
+                    request.url(),
+                    with_causes(&error.without_url())
+                );
+                request.unanswered(now(), &mut self.registration);
+            }
+        }
+    }
+
+    /// Sends the `request`.
+    fn send(
+        &self,
+        request: &registration::Request,
+    ) -> impl Future<Output = Result<u16, reqwest::Error>> + use<> {
         let builder = self.client.request(method(request), request.url());
         let builder = match (request.body(), request.method()) {
             (Some(body), _) => builder
@@ -108,7 +120,7 @@ impl ReqwestRegistration {
             (None, registration::Method::Delete) => builder,
         };
 
-        builder.send().await.map(|answer| answer.status().as_u16())
+        async move { builder.send().await.map(|answer| answer.status().as_u16()) }
     }
 }
 
