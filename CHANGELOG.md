@@ -25,8 +25,8 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 - The node resource carries `version`, the TAI time at which the node was made
 - A registration that the registry answers with 200 deletes the previous
   record of the node, and registers the node again
-- A node that is registered sends a heartbeat every 5 seconds. It does not
-  register again after a 404 yet
+- A node that is registered sends a heartbeat every 5 seconds
+- A node registers again when the registry answers a heartbeat with 404
 - `nmoose-reqwest`: a POST without a body says `Content-Length: 0`
 
 ### Changed

@@ -163,24 +163,25 @@ impl Registration {
     }
 
     /// The registry holds no record of the node. The next request registers
-    /// it, at once.
-    fn no_record(&mut self) {
-        self.next = Operation::Register;
-        self.due = Some(Due::AtOnce);
-    }
-
-    /// The node sent a heartbeat at `sent`. Whatever came back, the next one
-    /// follows.
-    ///
-    /// IS-04 asks for more. Of a 404, it says:
+    /// it, at once. For a heartbeat encountering a missing record, IS-04 says:
     ///
     /// > "On encountering this code, a Node MUST re-register each of its
     /// > resources with the Registration API in order."
     /// >
     /// > [Behaviour: Registration, Node Encounters HTTP 404 On Heartbeat](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-404-on-heartbeat)
     ///
-    /// The node does not register again yet, nor does it back off after a 5xx
-    /// or unregister after a 409.
+    /// The node is the only resource so far.
+    fn no_record(&mut self) {
+        self.next = Operation::Register;
+        self.due = Some(Due::AtOnce);
+    }
+
+    /// The node sent a heartbeat at `sent`, and the registry did not answer
+    /// that it holds no record of the node. Whatever else came back, the next
+    /// heartbeat follows.
+    ///
+    /// IS-04 asks for more: the node does not back off after a 5xx yet, nor
+    /// does it unregister after a 409.
     fn heartbeat_sent(&mut self, sent: Instant) {
         self.heartbeat_after(sent);
     }
@@ -401,7 +402,10 @@ impl Operation {
             (Self::Register | Self::Unregister, 400..=499) => registration.refused(),
             // The registry did not do what the request asked.
             (Self::Register | Self::Unregister, _) => registration.failed(now),
-            // Whatever the registry answers to a heartbeat, the next one follows.
+            // "Returned when the requested Node does not exist or has been
+            // garbage collected"
+            (Self::Heartbeat, 404) => registration.no_record(),
+            // Any other answer to a heartbeat only tells that it was sent.
             (Self::Heartbeat, _) => registration.heartbeat_sent(sent),
         }
     }
@@ -672,9 +676,9 @@ mod tests {
 
     #[test]
     fn a_registration_sends_the_next_heartbeat_on_time_whatever_the_registry_answers() {
-        // A heartbeat that fails changes nothing yet, the documented 404 and
-        // 409 included.
-        for status in 400..=599 {
+        // A heartbeat that fails changes nothing yet, the documented 409
+        // included. 404 not included. See `Registration::heartbeat_sent`.
+        for status in (400..=599).filter(|status| *status != 404) {
             let (mut registration, heartbeat) = registration_sending_its_first_heartbeat();
 
             heartbeat.answered(status, at(5), &mut registration);

@@ -69,6 +69,12 @@ impl FakeRegistry {
         self.condition = condition;
     }
 
+    /// From now on, the registry holds no record of the node, e.g. garbage
+    /// collection removed it, or the registry restarted.
+    fn loses_its_record(&mut self) {
+        self.record = None;
+    }
+
     /// Answers a `request` that the node sent after it had waited for `waited`.
     fn answers(&mut self, waited: Duration, request: &registration::Request) -> Option<u16> {
         let after = if waited.is_zero() {
@@ -453,6 +459,31 @@ fn a_node_sends_its_next_heartbeat_on_time_after_one_that_failed() {
             format!("POST /resource node:{NODE_ID} -> 201"),
             format!("after 5s: POST /health/nodes/{NODE_ID} -> 200"),
             format!("after 5s: POST /health/nodes/{NODE_ID} -> no answer"),
+            format!("after 5s: POST /health/nodes/{NODE_ID} -> 200"),
+        ])
+    );
+}
+
+#[test]
+fn a_node_registers_again_when_encountering_a_404_on_a_heartbeat() {
+    // IS-04: "On encountering this code, a Node MUST re-register each of its
+    // resources with the Registration API in order."
+    // The node is the only resource so far.
+    // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-404-on-heartbeat
+    let mut registry = FakeRegistry::that_is(Ready);
+    let mut node = a_node();
+
+    node.runs_for(secs(6), &mut registry);
+    registry.loses_its_record();
+    node.runs_for(secs(10), &mut registry);
+
+    assert_eq!(
+        registry.transcript(),
+        Transcript::of([
+            format!("POST /resource node:{NODE_ID} -> 201"),
+            format!("after 5s: POST /health/nodes/{NODE_ID} -> 200"),
+            format!("after 5s: POST /health/nodes/{NODE_ID} -> 404"),
+            format!("POST /resource node:{NODE_ID} -> 201"),
             format!("after 5s: POST /health/nodes/{NODE_ID} -> 200"),
         ])
     );

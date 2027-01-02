@@ -133,13 +133,14 @@ Object-Oriented Software, Guided by Tests*: the smallest node that passes
 `test_04`, `test_05`, `test_20`, and `test_21` of AMWA's `nmos-testing`. The
 node registers itself with a registry, keeps asking until the registry accepts
 or refuses it, sends a heartbeat every 5 seconds once it is registered, and
-serves `/self`, which `nmos-testing` compares with what the node registered.
+registers again when the registry has lost it. It serves `/self` on the Node
+API, which `nmos-testing` compares with what the node registered.
 The feature set is small, but the end-to-end harness around it will test every
 slice that follows.
 
-> nmoose is **work in progress**, not ready for production. A node that a
-> registry has garbage collected does not register again yet, which is on the
-> [Roadmap](#roadmap).
+> nmoose is **work in progress**, not ready for production. A node does not
+> back off yet when the registry fails, and it does not remove itself from
+> the registry when it shuts down. Both are on the [Roadmap](#roadmap).
 
 ## Roadmap
 
@@ -148,10 +149,9 @@ core, each beginning with a test. Open slices are tracked as issues, the
 next ones under the
 [v0.1.0 milestone](https://github.com/mcsquared/nmoose/milestone/1), a node
 that a real registry accepts and keeps. Next are the mechanisms
-of IS-04 that a registry or a controller can observe: registering again after
-a registry lost the node, backoff instead of the fixed pause, HTTPS, shutdown,
-and the other resources in the order IS-04 prescribes. DNS-SD discovery,
-IS-05, and C bindings follow.
+of IS-04 that a registry or a controller can observe: backoff instead of the
+fixed pause, HTTPS, shutdown, and the other resources in the order IS-04
+prescribes. DNS-SD discovery, IS-05, and C bindings follow.
 
 Descriptive fields that no mechanism depends on are deferred until a test asks
 for them, or until an extension point lets vendors supply them. Until then,
