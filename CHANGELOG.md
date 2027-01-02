@@ -28,6 +28,9 @@ Entries name the crate they concern, where it is not the `nmoose` core.
 - A node that is registered sends a heartbeat every 5 seconds
 - A node registers again when the registry answers a heartbeat with 404
 - `nmoose-reqwest`: a POST without a body says `Content-Length: 0`
+- A node that shuts down removes itself from the registry with a DELETE,
+  which it attempts once. An adapter tells the registration with
+  `Registration::shut_down`
 
 ### Changed
 

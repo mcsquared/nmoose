@@ -303,6 +303,12 @@ impl FakeAdapter {
             }
         }
     }
+
+    /// From now on, the node is shutting down: its vendor has ended the
+    /// registration.
+    fn shuts_down(&mut self) {
+        self.registration.shut_down();
+    }
 }
 
 fn endpoint(host: &str, port: u16) -> Endpoint {
@@ -485,6 +491,29 @@ fn a_node_registers_again_when_encountering_a_404_on_a_heartbeat() {
             format!("after 5s: POST /health/nodes/{NODE_ID} -> 404"),
             format!("POST /resource node:{NODE_ID} -> 201"),
             format!("after 5s: POST /health/nodes/{NODE_ID} -> 200"),
+        ])
+    );
+}
+
+#[test]
+fn a_node_removes_itself_from_the_registry_when_it_shuts_down() {
+    // IS-04: "Nodes SHOULD attempt to remove themselves from the registry
+    // cleanly on shutdown."
+    // The node is the only resource so far. No heartbeat follows the DELETE.
+    // See https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#controlled-unregistration
+    let mut registry = FakeRegistry::that_is(Ready);
+    let mut node = a_node();
+
+    node.runs_for(secs(6), &mut registry);
+    node.shuts_down();
+    node.runs_for(secs(10), &mut registry);
+
+    assert_eq!(
+        registry.transcript(),
+        Transcript::of([
+            format!("POST /resource node:{NODE_ID} -> 201"),
+            format!("after 5s: POST /health/nodes/{NODE_ID} -> 200"),
+            format!("after 1s: DELETE /resource/nodes/{NODE_ID} -> 204"),
         ])
     );
 }

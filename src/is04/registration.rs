@@ -69,9 +69,12 @@ pub struct Registration {
     node_id: NodeId,
     registry: Endpoint,
     next: Operation,
-    /// When the node's next request is due. `None` once the registry refused
-    /// the node.
+    /// When the node's next request is due. `None` once no request follows:
+    /// the registry refused the node, or the node has shut down.
     due: Option<Due>,
+    /// Whether the node shuts down, and so wants no record of it in the
+    /// registry anymore.
+    shutting_down: bool,
 }
 
 impl Registration {
@@ -111,6 +114,7 @@ impl Registration {
             registry,
             next: Operation::Register,
             due: Some(Due::AtOnce),
+            shutting_down: false,
         }
     }
 
@@ -132,10 +136,41 @@ impl Registration {
         }
     }
 
+    /// Tells the registration that the node shuts down. From now on, the
+    /// registration removes the node from the registry, and sends nothing
+    /// after that:
+    ///
+    /// > "Nodes SHOULD attempt to remove themselves from the registry cleanly
+    /// > on shutdown."
+    /// >
+    /// > [Behaviour: Registration, Controlled Unregistration](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#controlled-unregistration)
+    ///
+    /// The node may shut down while a request is on the wire. Adapters tell
+    /// that request what became of it before they ask again, as always: a
+    /// record that the registry creates meanwhile is deleted.
+    ///
+    /// The DELETE is attempted once: a record that it does not remove is left
+    /// to the garbage collection of the registry. A node that is not
+    /// registered sends nothing.
+    pub fn shut_down(&mut self) {
+        self.shutting_down = true;
+
+        if self.due.is_some() && self.next != Operation::Register {
+            self.unregister();
+        } else {
+            self.end();
+        }
+    }
+
     /// The registry created a record of the node, on the request that was sent
-    /// at `sent`. The node is registered.
+    /// at `sent`. The node is registered. A node that shuts down deletes the
+    /// record, at once.
     fn record_created(&mut self, sent: Instant) {
-        self.heartbeat_after(sent);
+        if self.shutting_down {
+            self.unregister();
+        } else {
+            self.heartbeat_after(sent);
+        }
     }
 
     /// The registry updated a record of the node that it held already. Of a
@@ -158,8 +193,7 @@ impl Registration {
     /// again. The registration deletes again, at once: nothing ends this, and
     /// nothing pauses it, as long as the registry updates and deletes in turn.
     fn record_updated(&mut self) {
-        self.next = Operation::Unregister;
-        self.due = Some(Due::AtOnce);
+        self.unregister();
     }
 
     /// The registry holds no record of the node. The next request registers
@@ -170,10 +204,15 @@ impl Registration {
     /// >
     /// > [Behaviour: Registration, Node Encounters HTTP 404 On Heartbeat](https://specs.amwa.tv/is-04/v1.3.3/Behaviour%20-%20Registration/#node-encounters-http-404-on-heartbeat)
     ///
-    /// The node is the only resource so far.
+    /// The node is the only resource so far. A node that shuts down has
+    /// nothing left to remove, so no request follows.
     fn no_record(&mut self) {
-        self.next = Operation::Register;
-        self.due = Some(Due::AtOnce);
+        if self.shutting_down {
+            self.end();
+        } else {
+            self.next = Operation::Register;
+            self.due = Some(Due::AtOnce);
+        }
     }
 
     /// The node sent a heartbeat at `sent`, and the registry did not answer
@@ -182,8 +221,14 @@ impl Registration {
     ///
     /// IS-04 asks for more: the node does not back off after a 5xx yet, nor
     /// does it unregister after a 409.
+    ///
+    /// A node that shuts down deletes its record instead, at once.
     fn heartbeat_sent(&mut self, sent: Instant) {
-        self.heartbeat_after(sent);
+        if self.shutting_down {
+            self.unregister();
+        } else {
+            self.heartbeat_after(sent);
+        }
     }
 
     /// The next heartbeat is due an interval after the request that was sent
@@ -191,6 +236,12 @@ impl Registration {
     fn heartbeat_after(&mut self, sent: Instant) {
         self.next = Operation::Heartbeat;
         self.due = Some(Due::At(sent + Self::HEARTBEAT_INTERVAL));
+    }
+
+    /// The next request deletes the record of the node, at once.
+    fn unregister(&mut self) {
+        self.next = Operation::Unregister;
+        self.due = Some(Due::AtOnce);
     }
 
     /// The registry refused a request. Of a 400, IS-04 says:
@@ -205,14 +256,25 @@ impl Registration {
     /// API version, which it asks for, is not possible yet. A DELETE that is
     /// refused is treated like a registration that is refused.
     fn refused(&mut self) {
-        self.due = None;
+        self.end();
     }
 
     /// The registry did not do what a registration or a DELETE asked, or did
     /// not answer it, as of `now`. The same request is due again after a pause.
     /// A heartbeat that fails does not come here: the next one follows on time.
+    ///
+    /// A node that shuts down does not try again, so no request follows.
     fn failed(&mut self, now: Instant) {
-        self.due = Some(Due::At(now + Self::PAUSE));
+        if self.shutting_down {
+            self.end();
+        } else {
+            self.due = Some(Due::At(now + Self::PAUSE));
+        }
+    }
+
+    /// No request follows.
+    fn end(&mut self) {
+        self.due = None;
     }
 }
 
@@ -243,7 +305,7 @@ pub enum NextRequest {
     Now(Request),
     /// How long to wait before asking [`Registration::next_request`] again.
     Later(Duration),
-    /// Nothing: the registry refused the node.
+    /// Nothing: the registry refused the node, or the node has shut down.
     Never,
 }
 
@@ -689,5 +751,68 @@ mod tests {
                 "after a {status}, the next heartbeat follows on time"
             );
         }
+    }
+
+    #[test]
+    fn a_registration_shutting_down_deletes_the_node_after_the_heartbeat_on_the_wire() {
+        let (mut registration, heartbeat) = registration_sending_its_first_heartbeat();
+
+        registration.shut_down();
+        heartbeat.answered(200, at(5), &mut registration);
+
+        let next = due(registration.next_request(at(5)));
+        assert_eq!(next.method(), Method::Delete);
+    }
+
+    #[test]
+    fn a_registration_shutting_down_deletes_the_node_that_the_registry_creates_meanwhile() {
+        let (mut registration, post) = registration_waiting_for_an_answer();
+
+        registration.shut_down();
+        post.answered(201, at(0), &mut registration);
+
+        let next = due(registration.next_request(at(0)));
+        assert_eq!(next.method(), Method::Delete);
+    }
+
+    #[test]
+    fn a_registration_shutting_down_sends_nothing_for_a_node_that_is_not_registered() {
+        let mut registration = registration();
+
+        registration.shut_down();
+
+        assert_eq!(registration.next_request(at(0)), NextRequest::Never);
+    }
+
+    #[test]
+    fn a_registration_shutting_down_sends_nothing_for_a_node_that_the_registry_did_not_confirm() {
+        // Whether the registry created a record is not known. The registration assumes none.
+        let (mut registration, post) = registration_waiting_for_an_answer();
+
+        registration.shut_down();
+        post.unanswered(at(0), &mut registration);
+
+        assert_eq!(registration.next_request(at(0)), NextRequest::Never);
+    }
+
+    #[test]
+    fn a_registration_shutting_down_does_not_repeat_a_delete_that_the_registry_refused() {
+        let (mut registration, delete) = registration_deleting_its_previous_record();
+        delete.answered(409, at(0), &mut registration);
+
+        registration.shut_down();
+
+        assert_eq!(registration.next_request(at(0)), NextRequest::Never);
+    }
+
+    #[test]
+    fn a_registration_shutting_down_tries_to_delete_the_node_once() {
+        let mut registration = registration_accepted_at(at(0));
+        registration.shut_down();
+        let delete = due(registration.next_request(at(0)));
+
+        delete.answered(503, at(0), &mut registration);
+
+        assert_eq!(registration.next_request(at(0)), NextRequest::Never);
     }
 }
